@@ -12,8 +12,9 @@ import { create } from '@bufbuild/protobuf';
 import { SmartContractInstantiateTXNSchema } from '../../../proto/generated/txn_pb.js';
 import type { SmartContractInstantiateTXN } from '../../../proto/generated/txn_pb.js';
 import { validateKeyPair } from '../../contract/shared/utils.js';
-import { signWithKey } from '../../sign/finalize.js';
+import { optionsForSigner, signBuiltTransaction, type SigningKey } from '../../sign/builder.js';
 import type { GRPCConfig } from '../../types/index.js';
+import { buildSmartContractAllowances, type SmartContractAllowanceInput } from '../shared/allowances.js';
 import {
   buildSmartContractBaseTXN,
   calculateSmartContractFee,
@@ -35,6 +36,8 @@ import {
 export type InstantiateParameter = SmartContractParameter;
 
 export interface BuildSmartContractInstantiateTXNOptions extends SmartContractBaseTXNOptions {
+  /** Caller-wallet outflow budgets. Omitted or unlisted tokens have zero allowance. */
+  allowances?: readonly SmartContractAllowanceInput[];
   /** Name of the deployed smart contract */
   smartContractName: string;
   /** Instance number to initialize */
@@ -49,7 +52,7 @@ export interface BuildSmartContractInstantiateTXNOptions extends SmartContractBa
 
 export interface CreateSmartContractInstantiateTXNOptions extends BuildSmartContractInstantiateTXNOptions {
   /** Private key for signing the transaction */
-  privateKeyBase58: string;
+  privateKeyBase58: SigningKey;
 }
 
 function validateInstantiateOptions(options: BuildSmartContractInstantiateTXNOptions): void {
@@ -74,6 +77,7 @@ export async function buildSmartContractInstantiateTXN(
   options: BuildSmartContractInstantiateTXNOptions
 ): Promise<SmartContractInstantiateTXN> {
   validateInstantiateOptions(options);
+  const allowances = buildSmartContractAllowances(options.allowances);
 
   const { base, grpcConfig, effectiveFeeId } = await buildSmartContractBaseTXN(
     options.publicKeyBase58Identifier,
@@ -85,7 +89,8 @@ export async function buildSmartContractInstantiateTXN(
     base,
     smartContractName: options.smartContractName,
     instance: options.instance,
-    parameters: buildSmartContractParameters(options.parameters ?? [])
+    parameters: buildSmartContractParameters(options.parameters ?? []),
+    allowances
   });
 
   await calculateSmartContractFee(instantiateTxn, options, grpcConfig, effectiveFeeId);
@@ -113,11 +118,9 @@ export async function createSmartContractInstantiateTXN(
   });
 
   const { privateKeyBase58, ...unsignedOptions } = options;
-  const instantiateTxn = await buildSmartContractInstantiateTXN(unsignedOptions);
+  const instantiateTxn = await buildSmartContractInstantiateTXN(optionsForSigner(unsignedOptions, privateKeyBase58));
 
-  signWithKey(instantiateTxn, privateKeyBase58, options.publicKeyBase58Identifier);
-
-  return instantiateTxn;
+  return signBuiltTransaction(instantiateTxn, privateKeyBase58, options.publicKeyBase58Identifier, options.grpcConfig?.transactionContext);
 }
 
 // ============================================================================

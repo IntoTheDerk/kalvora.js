@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as root from '../../index.js';
 import * as native from '../../native.js';
+import signedContextVector from '../proposal/tests/fixtures/text-proposal-signed-context-v1.json';
 import vector from '../proposal/tests/fixtures/text-proposal-v1.json';
 import { UniversalFeeCalculator } from '../shared/fee-calculators/universal-fee-calculator.js';
 
@@ -20,7 +21,7 @@ afterEach(() => {
 
 describe('native public API', () => {
   it('includes every backend runtime member and the package version', () => {
-    for (const name of ['KalvoraClient', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
+    for (const name of ['KalvoraClient', 'pinNetwork', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
       'PROPOSAL_TYPE', 'PROPOSAL_PHASE', 'PRE_GOVERNANCE_OUTCOME', 'ProposalType',
       'buildTextGovernanceProposalTXN', 'sendGovernanceProposalTXN', 'buildVoteTXN',
       'applyProposalStageFee', 'serializeTransaction', 'generateAddressFromPublicKey',
@@ -46,7 +47,7 @@ describe('native public API', () => {
     });
   });
 
-  it('preserves the published proposal vector and authored Markdown bytes', async () => {
+  it('preserves the context-bound proposal vector and authored Markdown bytes', async () => {
     const options: native.BuildTextGovernanceProposalTXNOptions = {
       constructionContext: vector.constructionContext as native.ProposalConstructionContext,
       nonce: vector.base.nonce,
@@ -65,7 +66,7 @@ describe('native public API', () => {
       expect(proposal.base?.signature).toBeUndefined();
       expect(proposal.base?.hash).toBeUndefined();
       if (body === vector.input.body) {
-        expect(Buffer.from(serialized.data, 'base64').toString('hex')).toBe(vector.expectedProtobufHex);
+        expect(Buffer.from(serialized.data, 'base64').toString('hex')).toBe(signedContextVector.expectedProtobufHex);
       }
     }
     expect(fetch).not.toHaveBeenCalled();

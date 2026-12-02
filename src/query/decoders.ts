@@ -10,13 +10,14 @@
  */
 
 import {
+  GovernanceChildDisposition,
   TRANSACTION_TYPE,
   TXN_STATUS,
   type TXNS,
   type TXNStatusFees
 } from '../../proto/generated/txn_pb.js';
 import type { Block } from '../../proto/generated/validator_pb.js';
-import { bytesToHex } from '../shared/utils/byte-utils.js';
+import { bytesEqual, bytesToHex } from '../shared/utils/byte-utils.js';
 
 // ============================================================================
 // SCALED VALUES
@@ -197,13 +198,13 @@ const TXNS_LIST_TYPES = {
   validatorHeartbeatTxns: TRANSACTION_TYPE.VALIDATOR_HEARTBEAT_TYPE,
   proposalResultTxns: TRANSACTION_TYPE.PROPOSAL_RESULT_TYPE,
   delegatedVotingTxns: TRANSACTION_TYPE.DELEGATED_VOTING_TYPE,
-  quashTxns: TRANSACTION_TYPE.QUASH_TYPE,
   revokeTxns: TRANSACTION_TYPE.REVOKE_TYPE,
   complianceTxns: TRANSACTION_TYPE.COMPLIANCE_TYPE,
   burnSbtTxns: TRANSACTION_TYPE.SBT_BURN_TYPE,
   smartContractInstantiateTxns: TRANSACTION_TYPE.SMART_CONTRACT_INSTANTIATE_TYPE,
   allowanceTxns: TRANSACTION_TYPE.ALLOWANCE_TYPE,
-  proposalCancelTxns: TRANSACTION_TYPE.PROPOSAL_CANCEL_TYPE
+  proposalCancelTxns: TRANSACTION_TYPE.PROPOSAL_CANCEL_TYPE,
+  walletRegistrations: TRANSACTION_TYPE.REGISTER_WALLET_TYPE
 } as const satisfies Partial<Record<keyof TXNS, TRANSACTION_TYPE>>;
 
 /** A transaction extracted from a block, with its type and (hex) hash. */
@@ -243,6 +244,8 @@ export function listBlockTransactions(block: Block): BlockTransaction[] {
 
 /** Processing result for one transaction, from `TXNS.txn_fees_and_status`. */
 export interface TransactionResult {
+  /** Ratios frozen when a governance proposal was accepted. */
+  acceptedVotingRatio?: TXNStatusFees['acceptedVotingRatio'];
   /** Lower-case hex transaction hash. */
   hash: string;
   /** Network status code. `TXN_STATUS.OK` means the transaction succeeded. */
@@ -272,11 +275,16 @@ export interface TransactionResult {
 
 /** Convert a raw `TXNStatusFees` record into a {@link TransactionResult}. */
 export function toTransactionResult(raw: TXNStatusFees): TransactionResult {
+  if (raw.status === undefined) {
+    throw new Error('TXNStatusFees.status is missing; this record is not a processing receipt');
+  }
+  if (raw.txnHash.length !== 32) throw new Error('TXNStatusFees.txnHash must be 32 bytes');
   return {
     hash: bytesToHex(raw.txnHash),
     status: raw.status,
     statusName: TXN_STATUS[raw.status] ?? `UNKNOWN_${raw.status}`,
     success: raw.status === TXN_STATUS.OK,
+    ...(raw.acceptedVotingRatio.length ? { acceptedVotingRatio: raw.acceptedVotingRatio } : {}),
     baseFees: parseUintString(raw.baseFees, 'baseFees'),
     baseFeeContractId: raw.baseContractId,
     ...(raw.contractFees !== undefined ? { contractFees: parseUintString(raw.contractFees, 'contractFees') } : {}),
@@ -287,16 +295,43 @@ export function toTransactionResult(raw: TXNStatusFees): TransactionResult {
   };
 }
 
+/** Join committed governance outcomes to their receipts without expanding a terminal group into executions. */
+export function listGovernanceChildOutcomes(block: Block) {
+  const txns = block.transactions;
+  if (!txns) return [];
+  return txns.governanceChildOutcomes.map(outcome => {
+    const group = outcome.disposition === GovernanceChildDisposition.GOVERNANCE_CHILD_GROUP_OUTPUT_TOO_LARGE;
+    if (group && (!outcome.terminalGroupChildCount || outcome.terminalGroupSha256?.length !== 32 ||
+        outcome.receiptIndex !== undefined)) throw new Error('Invalid governance child group marker');
+    if (!group && (outcome.terminalGroupChildCount !== undefined || outcome.terminalGroupSha256 !== undefined)) {
+      throw new Error('Only an oversized governance child group may carry a terminal count or digest');
+    }
+    const hasReceipt = outcome.disposition === GovernanceChildDisposition.GOVERNANCE_CHILD_RECEIPT_SUCCESS ||
+      outcome.disposition === GovernanceChildDisposition.GOVERNANCE_CHILD_RECEIPT_FAILURE;
+    const raw = outcome.receiptIndex === undefined ? undefined : txns.txnFeesAndStatus[outcome.receiptIndex];
+    if (hasReceipt !== (outcome.receiptIndex !== undefined) || (hasReceipt && (!raw ||
+        !bytesEqual(raw.txnHash, outcome.childHash)))) throw new Error('Invalid governance child receipt index');
+    const receipt = raw && toTransactionResult(raw);
+    if (receipt && receipt.success !== (outcome.disposition === GovernanceChildDisposition.GOVERNANCE_CHILD_RECEIPT_SUCCESS)) {
+      throw new Error('Governance child receipt status disagrees with its disposition');
+    }
+    return { outcome, receipt };
+  });
+}
+
 /**
  * Find the processing result of a transaction inside a block.
  *
  * @param block - Block to search
  * @param txnHash - Hex transaction hash (optionally `0x`-prefixed, any case)
- * @returns The result, or `undefined` if the block does not contain it
+ * @returns The result, or `undefined` if no matching record has an explicit status
  */
 export function findTransactionResult(block: Block, txnHash: string): TransactionResult | undefined {
   const wanted = txnHash.toLowerCase().replace(/^0x/u, '');
-  const raw = block.transactions?.txnFeesAndStatus.find(entry => bytesToHex(entry.txnHash) === wanted);
+  if (!/^[0-9a-f]{64}$/u.test(wanted)) throw new Error('txnHash must be a 32-byte hex string');
+  const raw = block.transactions?.txnFeesAndStatus.find(entry =>
+    bytesToHex(entry.txnHash) === wanted && entry.status !== undefined
+  );
   return raw ? toTransactionResult(raw) : undefined;
 }
 
@@ -338,6 +373,8 @@ export function summarizeBlock(block: Block): BlockSummary {
     version: header?.version,
     transactionCount: transactions.length,
     transactionsByType,
-    results: (block.transactions?.txnFeesAndStatus ?? []).map(toTransactionResult)
+    results: (block.transactions?.txnFeesAndStatus ?? [])
+      .filter(entry => entry.status !== undefined && entry.txnHash.length === 32)
+      .map(toTransactionResult)
   };
 }

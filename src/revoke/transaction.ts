@@ -20,7 +20,7 @@ import {
   submitStandardTransaction,
   type StandardTXNOptions
 } from '../shared/tx/standard.js';
-import { signWithKey } from '../sign/finalize.js';
+import { optionsForSigner, signBuiltTransaction, type SigningKey } from '../sign/builder.js';
 import type { GRPCConfig } from '../types/index.js';
 
 /**
@@ -69,8 +69,7 @@ function parseItemId(value: unknown): string {
  * On-chain, a revoke transaction deletes item `itemId` of `contractId`.
  * The item is not moved to `recipientAddress`. Validators accept it only if
  * the signer's public key is a `RestrictedKey` of the contract with
- * `revoke = true`. With a `time_delay` on that key the revocation is held
- * pending and can be quashed until the delay elapses.
+ * `revoke = true`.
  *
  * Unless both `options.nonce` and `options.feeAmountParts` are set, this
  * function queries the network for the signer's next nonce and the base fee.
@@ -144,14 +143,14 @@ export async function buildRevokeTXN(
  */
 export async function createRevokeTXN(
   input: RevokeTXNInput,
-  privateKey: string,
+  privateKey: SigningKey,
   options: RevokeTXNOptions = {}
 ): Promise<RevokeTXN> {
-  if (typeof privateKey !== 'string' || privateKey.trim() === '') {
+  if (!privateKey || (typeof privateKey === 'string' && !privateKey.trim())) {
     throw new Error('privateKey is required');
   }
-  const txn = await buildRevokeTXN(input, options);
-  return signWithKey(txn, privateKey, input.publicKey);
+  const txn = await buildRevokeTXN(input, optionsForSigner(options, privateKey));
+  return signBuiltTransaction(txn, privateKey, input.publicKey, options.grpcConfig?.transactionContext);
 }
 
 /**
