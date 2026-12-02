@@ -289,6 +289,7 @@ export {
   type BuildSmartContractExecuteOptions,
   type CreateSmartContractExecuteOptions
 } from './src/smart-contracts/execute/index.js';
+export { calculateSmartContractFee } from './src/smart-contracts/shared/base.js';
 
 // Validator operators (ValidatorRegistration, ValidatorHeartbeat)
 export * from './src/validator-ops/index.js';
