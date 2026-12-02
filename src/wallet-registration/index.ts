@@ -8,6 +8,8 @@ import { derivePolicyAddress, validatePolicyMemberKeys, type PolicyMemberKey } f
 
 export { derivePolicyAddress, encodePolicyDescriptor, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
 
+export * from './multisig.js';
+
 export type WalletRegistrationInput = { walletHash?: WalletHash } & (
   | { variant: FalconVariant; rawPublicKey: Uint8Array }
   | { policy: WalletPolicy; memberKeys: readonly PolicyMemberKey[] }
