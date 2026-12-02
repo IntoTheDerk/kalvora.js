@@ -8,7 +8,7 @@
  */
 
 export { KalvoraClient, type KalvoraClientOptions } from './src/client/kalvora-client.js';
-export { KALVORA_NETWORKS, type KalvoraNetwork } from './src/client/networks.js';
+export { KALVORA_NETWORKS, pinNetwork, type KalvoraNetwork } from './src/client/networks.js';
 export type { GRPCConfig } from './src/types/index.js';
 export { VERSION } from './src/version.js';
 

@@ -1,6 +1,54 @@
 # Wallet Creation
 
-This module handles wallet creation and key management for the Kalvora network with comprehensive HD wallet support, multiple key types, and advanced features.
+## Fresh-genesis wallets
+
+Use `FalconWallet` for new receiving addresses. Obtain the chain name and final block-zero hash from the operator through a trusted channel. The default wallet uses padded Falcon-512 and an explicit BLAKE3-256 address hash.
+
+```ts
+import { FalconWallet, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
+
+const wallet = FalconWallet.generate({
+  networkName: 'kal_proto',
+  genesisHash: trustedFinalGenesisHashHex,
+  variant: FALCON_VARIANT.FALCON_1024,
+  walletHash: WALLET_HASH.SHA3_512
+});
+const receivingAddress = wallet.walletAddress;
+await protectedKeyStore.save(wallet.exportBackup());
+const restored = FalconWallet.restore(await protectedKeyStore.load());
+```
+
+`exportBackup()` returns an **unencrypted secret** with the variant, hash selection, chain name, genesis pin and receiving address. Store it in a protected key store. Restore derives the public key and checks the recorded address. Key generation and signing need a runtime with secure `crypto.getRandomValues`. Both variants have been exercised in Node and Microsoft Edge. Browser adapters can delegate key custody to a compatible wallet.
+
+Ordinary incoming payments can fund the address before registration. Submit its signed wallet registration, match the hash to a finalized receipt with an explicit successful status, and check the registered key. If registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when one key uses several hashes.
+
+## Shared wallets
+
+Exchange Base58 Falcon public keys. Each member uses their default BLAKE3-256 address and registers that single-key wallet before the group submits its shared policy. The room helpers use one class, a single M-of-N threshold, and a BLAKE3-256 policy address. Participants can recover the wallet from just the ordered member addresses, the threshold and the expected address. Keep the network identity alongside this public backup. Signers retain their own Falcon backups separately.
+
+```ts
+import {
+  createMultisigWallet, importMultisigWallet, prepareMultisigRegistration,
+  signMultisigRegistration, assembleMultisigRegistration
+} from 'kalvora.js';
+
+const wallet = createMultisigWallet(publicKeys, threshold);
+const restored = importMultisigWallet(wallet.memberAddresses, threshold, wallet.address);
+const terms = { chainId: trustedWireChainId, feeAmountParts: approvedKalvCap, timestampMs };
+const { transaction } = prepareMultisigRegistration(publicKeys, threshold, terms);
+
+// On each member's device after reviewing the shared wallet and the exact fee cap:
+const witness = await signMultisigRegistration(publicKeys, threshold, terms, localFalconSigner);
+
+// After collecting enough witnesses over those same terms:
+const signed = await assembleMultisigRegistration(publicKeys, threshold, terms, witnesses);
+```
+
+The shared address pays its initial registration in native KAL with nonce 1. All signers use the same millisecond timestamp within the validator's ten-minute window and independently configure their trusted chain ID. The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
+
+## Legacy Ed25519 and Ed448 wallets
+
+The HD and mnemonic APIs below restore earlier key formats. Existing holders need a fresh Falcon receiving address for the new genesis.
 
 ## What it does
 

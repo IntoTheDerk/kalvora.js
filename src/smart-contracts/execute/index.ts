@@ -12,3 +12,5 @@ export {
   type BuildSmartContractExecuteOptions,
   ParamType
 } from './transaction.js';
+
+export { allowancesForDebits, type SmartContractAllowanceInput, type SmartContractDebit } from '../shared/allowances.js';

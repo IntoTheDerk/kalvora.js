@@ -16,3 +16,5 @@ export {
   type ParameterType,
   type SmartContractParameter
 } from '../shared/parameters.js';
+
+export { allowancesForDebits, type SmartContractAllowanceInput, type SmartContractDebit } from '../shared/allowances.js';

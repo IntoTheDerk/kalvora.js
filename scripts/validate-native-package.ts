@@ -33,14 +33,14 @@ for (const name of ['@solana/web3.js', '@solana/spl-token', 'bigint-buffer', 'st
 }
 
 let input = ''; for await (const chunk of process.stdin) input += chunk;
-const vector = JSON.parse(input);
+const { vector, signedContextVector } = JSON.parse(input);
 Date.now = () => Date.parse('2026-07-25T09:22:00.000Z');
 const sdk = await import('kalvora.js/native');
 const wallet = await import('kalvora.js/wallet');
 assert.equal(wallet.generateAddressFromPublicKey(vector.publicKey), vector.constructionContext.walletAddress);
 const pair = await wallet.createWallet({ keyType: wallet.KEY_TYPE.ED25519, mnemonic: 'abandon '.repeat(11) + 'about' });
 assert.equal(wallet.generateAddressFromPublicKey(pair.publicKey), pair.address);
-for (const name of ['KalvoraClient', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
+for (const name of ['KalvoraClient', 'pinNetwork', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
   'PROPOSAL_TYPE', 'PROPOSAL_PHASE', 'PRE_GOVERNANCE_OUTCOME', 'ProposalType',
   'buildTextGovernanceProposalTXN', 'sendGovernanceProposalTXN', 'buildVoteTXN',
   'applyProposalStageFee', 'serializeTransaction', 'generateAddressFromPublicKey',
@@ -61,20 +61,22 @@ assert.equal(sdk.generateAddressFromPublicKey(vector.publicKey), vector.construc
 assert.equal(sdk.isValidContractId(vector.input.contractId), true);
 assert.equal(sdk.isCanonicalContractId(vector.input.contractId), true);
 assert.equal(sdk.isValidContractId('KALV'), false);
+const grpcConfig = { transactionContext: { chainId: signedContextVector.chainIdHex } };
 const options = {
+  grpcConfig,
   constructionContext: vector.constructionContext, nonce: vector.base.nonce,
   timestamp: new Date(vector.base.timestamp), feeId: vector.base.feeId,
   feeAmountParts: vector.base.feeAmountParts
 };
 const proposal = await sdk.buildTextGovernanceProposalTXN(vector.input, vector.publicKey, options);
-assert.equal(Buffer.from(sdk.serializeTransaction(proposal).data, 'base64').toString('hex'), vector.expectedProtobufHex);
+assert.equal(Buffer.from(sdk.serializeTransaction(proposal).data, 'base64').toString('hex'), signedContextVector.expectedProtobufHex);
 const body = String.fromCharCode(10, 9) + 'const café = "公共";  ' + String.fromCharCode(10, 10);
 const authored = await sdk.buildTextGovernanceProposalTXN({ ...vector.input, body }, vector.publicKey, options);
 assert.equal(sdk.deserializeTransaction(sdk.serializeTransaction(authored)).body, body);
 assert.equal(sdk.applyProposalStageFee('101', 3, true), '127');
 for (const support of [true, false]) {
   const vote = await sdk.buildVoteTXN(vector.input.contractId, 'ab'.repeat(32), vector.publicKey, {
-    support, nonce: '9007199254740993', feeAmountParts: '101', timestamp: options.timestamp
+    grpcConfig, support, nonce: '9007199254740993', feeAmountParts: '101', timestamp: options.timestamp
   });
   await sdk.UniversalFeeCalculator.calculateFee({
     protoObject: vote, baseFeeId: sdk.KALVORA_NATIVE_TOKEN, baseFeeParts: '101',
@@ -172,7 +174,10 @@ export type Consumer = [KalvoraClientOptions, KalvoraNetwork, TokenFeeInfo, Prop
       '--moduleResolution', 'nodenext', 'consumer.ts'], { cwd: consumer, stdio: 'inherit', timeout: 60_000 });
     const result = execFileSync(process.execPath, ['--input-type=module', '-e', runtimeCheck], {
       cwd: consumer, encoding: 'utf8', timeout: 60_000,
-      input: readFileSync(join(projectRoot, 'src/proposal/tests/fixtures/text-proposal-v1.json'), 'utf8')
+      input: JSON.stringify({
+        vector: JSON.parse(readFileSync(join(projectRoot, 'src/proposal/tests/fixtures/text-proposal-v1.json'), 'utf8')),
+        signedContextVector: JSON.parse(readFileSync(join(projectRoot, 'src/proposal/tests/fixtures/text-proposal-signed-context-v1.json'), 'utf8'))
+      })
     });
     console.log(result.trim());
 

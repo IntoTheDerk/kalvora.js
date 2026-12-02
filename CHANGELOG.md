@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is `0.0.x`, any
 release may change APIs; pin an exact version.
 
-## Unreleased
+## [Unreleased]
 
 ### Changed
 
@@ -18,6 +18,38 @@ release may change APIs; pin an exact version.
   Optional peer version constraints also apply to native/wallet-only consumers
   with Solana already installed: incompatible pins can fail npm installation
   with `ERESOLVE`. This broader alpha installation constraint is intentional.
+
+## [0.0.1-alpha.4] — prerelease
+
+### Added
+
+- Create and import deterministic M-of-N Falcon wallets, review a shared self-funded registration, sign on independent devices, and assemble verified threshold witnesses. See [shared wallet creation](./src/wallet-creation/README.md#shared-wallets).
+
+## [0.0.1-alpha.3] — prerelease
+
+### Changed
+
+- Migrate fresh-genesis wallets to registered Falcon addresses. Derive the wire chain ID from the network name and final genesis hash. The SDK supports registrations, single-key and policy spends, sponsorship and two-role validator assignments.
+- Add registry and governance queries, signed response verification, V2 wallet-created contract IDs, typed grants and safe sends. See the [implementation overview and acceptance status](./docs/protocol-migration-overview-2026-11-25.md).
+- Correct Coin amount and fee conversion for nondecimal denominations and large values. Verify the default-zero vanity nonce on wallet-created contracts, validate recipient and nested proof shapes, and preserve the order of governance results when v35 closes multiple steps in one block. Unary RPCs honor configured deadlines during submission and receipt recovery.
+
+- **Breaking:** remove Quash APIs and retired restricted-key delay/quash and
+  contract quash-threshold fields. Legacy signed transactions must be rebuilt
+  and signed again.
+- **Breaking:** smart-contract execute/instantiate allowances use a finite
+  uint256 `allowedAmount` or the exact string `"unlimited"`. Omitted lists
+  and unlisted tokens have zero caller-wallet spending budget.
+- Processing-result decoders require explicit `TXNStatusFees.status` presence;
+  transaction polling ignores hash-only rows. Receipt polling does not verify
+  block finality evidence.
+
+### Added
+
+- Canonical offline/multisig signing and hashing helpers, sponsor signing
+  bytes, and explicit transaction-context overrides. See
+  [transaction signing](./src/sign/README.md).
+- Optional BLS attestation key input for validator registration, with key/proof
+  byte-length validation.
 
 ## [0.0.1-alpha.2] — 2026-10-01
 

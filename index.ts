@@ -127,9 +127,24 @@ export {
   signWithKey,
   signCoinTXN,
   signCoinTXNWithKeys,
+  getTransactionSigningBytes,
+  getSponsorSigningBytes,
+  countersignTransaction,
+  type TransactionSigner,
+  type PolicySigner,
+  finalizeTransactionHash,
   type KalvoraSigner,
   type CoinTXNKeyPair
 } from './src/sign/index.js';
+export type { ProofLayout, SignerProofLayout } from './src/shared/fee-calculators/proof-layout.js';
+
+export { configureTransactionContext, assertTransactionContext, type TransactionContext } from './src/sign/context.js';
+export { deriveChainId, type ChainName } from './src/shared/network/chain-id.js';
+export type { SigningKey } from './src/sign/builder.js';
+export { assertAuthenticationBudget } from './src/sign/resources.js';
+export { pinNetwork } from './src/client/networks.js';
+export * from './src/wallet-creation/falcon.js';
+export * from './src/wallet-registration/index.js';
 
 // ============================================================================
 // 6. TRANSACTIONS
@@ -181,9 +196,8 @@ export {
   type UpdateContractOptions
 } from './src/contract/index.js';
 
-// Contract administration (RevokeTXN, QuashTXN, ComplianceTXN, ExpenseRatioTXN)
+// Contract administration (RevokeTXN, ComplianceTXN, ExpenseRatioTXN)
 export * from './src/revoke/index.js';
-export * from './src/quash/index.js';
 export * from './src/compliance/index.js';
 export * from './src/expense-ratio/index.js';
 
@@ -226,6 +240,8 @@ export {
   sendGovernanceProposalTXN,
   applyProposalStageFee,
   proposalAdditionalStageDivisor,
+  validateGovernanceSettings,
+  regularVotingUnits,
   FORBIDDEN_OPTION_WORDS,
   TEXT_PROPOSAL_LIMITS,
   KALVORA_PROPOSAL_CONTEXT_SCHEMA,
@@ -270,6 +286,9 @@ export {
   createSmartContractInstantiateTXN,
   sendSmartContractInstantiateTXN,
   type InstantiateParameter,
+  type SmartContractAllowanceInput,
+  allowancesForDebits,
+  type SmartContractDebit,
   type BuildSmartContractInstantiateTXNOptions,
   type CreateSmartContractInstantiateTXNOptions,
   type SmartContractParameter
@@ -341,6 +360,7 @@ export {
   type WalletAdapterEvent,
   type WalletAdapterState,
   type WalletConnectionMode,
+  type ExternalSigningAccount,
   type CorrelatedSignResult,
   type KalvoraProvider,
   type WCSignClient,
@@ -470,7 +490,6 @@ export type {
   SmartContractExecuteTXN,
   ExpenseRatioTXN,
   DelegatedTXN,
-  QuashTXN,
   RevokeTXN,
   ComplianceTXN,
   AllowanceTXN,
