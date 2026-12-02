@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.4] — prerelease
+
+### Added
+
+- Create and import deterministic M-of-N Falcon wallets, review a shared self-funded registration, sign on independent devices, and assemble verified threshold witnesses. See [shared wallet creation](./src/wallet-creation/README.md#shared-wallets).
+
 ## [0.0.1-alpha.3] — prerelease
 
 ### Changed

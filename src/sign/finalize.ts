@@ -47,7 +47,7 @@ function assertUnchanged(a: Uint8Array, b: Uint8Array): void {
   if (a.length !== b.length || a.some((v, i) => v !== b[i])) throw new Error('Signing bytes changed while collecting proofs');
 }
 
-async function singleProof(signer: KalvoraSigner, address: Uint8Array, bytes: Uint8Array, chainId: Uint8Array) {
+export async function singleProof(signer: KalvoraSigner, address: Uint8Array, bytes: Uint8Array, chainId: Uint8Array) {
   if (!signer.walletAddress || bs58.encode(address) !== signer.walletAddress) throw new Error('Signer does not control the selected wallet address');
   if (signer.chainId && (signer.chainId.length !== chainId.length || signer.chainId.some((v, i) => v !== chainId[i]))) {
     throw new Error('Signer chainId does not match the transaction');
