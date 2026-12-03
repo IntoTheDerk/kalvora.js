@@ -114,7 +114,7 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 
 The wallet-only entry point exports `FalconKey` for offline key generation and restoration, the two padded Falcon variants and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
 
-For mnemonic-based Falcon accounts, use `FalconKey.fromMnemonic` or restore from the 64-byte seed with `FalconKey.fromSeed`. [Falcon HD v1 derivation and account recovery](./docs/guides/falcon-hd.md)
+For mnemonic-based Falcon accounts, `FalconKey.fromMnemonic(phrase)` restores account 0 and `FalconKey.fromMnemonic(phrase, { accountIndex: 1 })` restores account 1. The default v2 profile derives the same key and selected address across Kalvora networks. Supply the deployment’s trusted chain context when signing. Wallets from the v1 Git preview require `scheme: FALCON_HD_V1` and their original network name. [Falcon HD account recovery](./docs/guides/falcon-hd.md)
 
 Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs/guides/hd-derivation.md). Generate and register a fresh Falcon address for the new genesis. See [wallet creation and backup](./src/wallet-creation/README.md).
 
@@ -239,7 +239,7 @@ strings shared with wallet apps are exported as constants
 | Guide | Covers |
 |-------|--------|
 | [Getting started](./docs/guides/getting-started.md) | Wallets, connecting, sending, external signers, errors |
-| [Falcon HD v1](./docs/guides/falcon-hd.md) | Byte-level mnemonic derivation, test vectors, account discovery and migration |
+| [Falcon HD account recovery](./docs/guides/falcon-hd.md) | Default v2 derivation, v1 preview recovery, public test vectors and account discovery |
 | [Historical HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
 | [Transactions](./docs/guides/transactions.md) | Every transaction type, required permissions, shared options |
 | [V47 multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared payment once, collect proofs across sessions and reconcile the signed result |

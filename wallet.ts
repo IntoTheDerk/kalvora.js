@@ -5,7 +5,7 @@
  * address encoding and legacy Ed wallet tooling. Use it where
  * a Kalvora key or address is all you need, such as a browser custody layer.
  *
- * Falcon HD v1 is specified in docs/guides/falcon-hd.md. Historical Ed25519
+ * Falcon HD recovery is specified in docs/guides/falcon-hd.md. Historical Ed25519
  * and Ed448 derivation is specified in docs/guides/hd-derivation.md.
  *
  * Everything here is also exported, unchanged, from the main `kalvora.js`

@@ -9,10 +9,12 @@ release may change APIs; pin an exact version.
 
 ### Added
 
-- Create and recover multiple Falcon accounts from one BIP-39 phrase with
-  `FalconKey.fromMnemonic` or a 64-byte seed with `FalconKey.fromSeed`.
-  The v1 profile defines separate keys for each network, Falcon variant and
-  account index. [Recovery specification and public vectors](docs/guides/falcon-hd.md)
+- Create and recover numbered Falcon accounts from one BIP-39 phrase with
+  `FalconKey.fromMnemonic` or from its 64-byte seed with `FalconKey.fromSeed`.
+  The default v2 profile derives each variant and account index once across
+  Kalvora networks. Recover an account from the network-bound v1 Git preview
+  by passing `scheme: FALCON_HD_V1` and its original `networkName`.
+  [Recovery specifications and public vectors](docs/guides/falcon-hd.md)
 
 ## [0.0.2-alpha.0] — prerelease
 
