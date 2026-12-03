@@ -58,7 +58,7 @@ The previous registered-wallet migration and its deployment checklist remain ava
 
 ## Try this build in the dev-client
 
-The public npm package first included v47 signing in `0.0.1-alpha.4`. The earlier [GitHub release with the same version](https://github.com/IntoTheDerk/kalvora.js/releases/tag/v0.0.1-alpha.4) contains an older build. The reconciled SDK is `0.0.2-alpha.0`. To test it locally, build and pack this checkout in the SDK root.
+The public npm package first included v47 signing in `0.0.1-alpha.4`. The earlier [GitHub release with the same version](https://github.com/IntoTheDerk/kalvora.js/releases/tag/v0.0.1-alpha.4) contains an older build. The release histories were reconciled for `0.0.2-alpha.0`. To test this checkout locally, build and pack it in the SDK root.
 
 ```sh
 npm run build
@@ -68,14 +68,14 @@ npm pack
 From a sibling dev-client checkout, install the local archive for a temporary test.
 
 ```sh
-npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.2-alpha.0.tgz "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.2-alpha.1.tgz "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
 ```
 
 After npm publication, install the exact registry version and both Solana peers for the root ESM import used in this guide. Check the version and signing API, then run the client’s checks.
 
 ```sh
-npm install --save-exact kalvora.js@0.0.2-alpha.0 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
-node --input-type=module -e "import { VERSION, importSigningDraft } from 'kalvora.js'; if (VERSION !== '0.0.2-alpha.0' || typeof importSigningDraft !== 'function') throw Error('Unexpected SDK build')"
+npm install --save-exact kalvora.js@0.0.2-alpha.1 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+node --input-type=module -e "import { VERSION, importSigningDraft } from 'kalvora.js'; if (VERSION !== '0.0.2-alpha.1' || typeof importSigningDraft !== 'function') throw Error('Unexpected SDK build')"
 npm run check
 ```
 
