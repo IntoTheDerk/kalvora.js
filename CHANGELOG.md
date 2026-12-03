@@ -5,43 +5,26 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is `0.0.x`, any
 release may change APIs; pin an exact version.
 
-## [Unreleased]
+## [0.0.1-alpha.4] — npm prerelease
 
-## [0.0.1-alpha.9] — prerelease
+This npm package includes the SDK changes since npm `0.0.1-alpha.3`. Earlier
+GitHub prereleases used version numbers `alpha.4` through `alpha.9`. The
+[original GitHub alpha.4 archive](https://github.com/IntoTheDerk/kalvora.js/releases/tag/v0.0.1-alpha.4)
+contains the first shared-wallet implementation. After publication, install
+this build with `npm install --save-exact kalvora.js@0.0.1-alpha.4`.
+
+### Added
+
+- Create, import and register shared Falcon wallets with M-of-N thresholds, signer classes and alternative signing rules. Members can approve the same registration on independent devices. [Shared wallet creation](./src/wallet-creation/README.md#shared-wallets)
+- Quote and send native KAL from a registered shared wallet. Each member reviews the same payment and signs in its permanent policy slot. [Shared wallet payments](./src/coin-txn/README.md#shared-wallet-payments)
+- Generate and restore chain-independent keys offline with `FalconKey`. Version 1 wallet backups and version 2 key backups restore the same key. Supply the selected network’s trusted transaction context when signing. [Wallet creation](./src/wallet-creation/README.md)
+- Set an optional signed deadline on eligible multisig transactions for validator versions `200044` and `200045`. Save a prepared transaction, resume it on another device and verify detached Falcon proofs. Supported transactions can add a sponsor after owner approval. Omitting the deadline preserves the existing signing bytes and ten-minute window. [V47 dev-client guide](docs/guides/v47-multisig-expiry.md)
+- Build and sign a proposal containing a Coin payment with both governance and wallet inputs. Submission checks the proposal and child deadlines at nanosecond precision. First inclusion at the deadline is valid. [Governance and eligibility](docs/guides/v47-multisig-expiry.md#which-transactions-qualify)
 
 ### Fixed
 
-- Shared transfer quotes use the caller’s current transaction context. They continue to verify the registered policy, signer identities, nonce, fees and balance without a second source for block zero.
-
-## [0.0.1-alpha.8] — prerelease
-
-### Added
-
-- Generate and restore Falcon keys offline with `FalconKey`. Version 2 backups preserve key identity across validator changes. Existing version 1 wallet backups restore into the same signing key.
-
-## [0.0.1-alpha.7] — prerelease
-
-### Fixed
-
-- Quote Coin recipient initialization using the transferred instrument. Shared payments charge the initialization fee only when the validator reports a missing recipient balance row. Existing rows, including zero balances, receive the ordinary fee.
-
-## [0.0.1-alpha.6] — prerelease
-
-### Added
-
-- Prepare, quote, sign and assemble a native KAL transfer from a registered shared wallet. Each signer verifies the same transaction bytes against its permanent policy slot. [Shared wallet payments](./src/coin-txn/README.md#shared-wallet-payments)
-
-## [0.0.1-alpha.5] — prerelease
-
-### Added
-
-- Create, import and register wallets with signer classes and alternative threshold rules. Select eligible signing slots and quote their fee proof layout. [Shared wallets](./src/wallet-creation/README.md#shared-wallets)
-
-## [0.0.1-alpha.4] — prerelease
-
-### Added
-
-- Create and import deterministic M-of-N Falcon wallets, review a shared self-funded registration, sign on independent devices, and assemble verified threshold witnesses. See [shared wallet creation](./src/wallet-creation/README.md#shared-wallets).
+- Shared transfer fee quotes use the caller’s current transaction context and check the registered policy, identities, nonce, fees and balance.
+- Coin quotes calculate recipient initialization fees for the transferred instrument. A transfer to an existing balance row, including a zero balance, incurs only the ordinary fee.
 
 ## [0.0.1-alpha.3] — prerelease
 

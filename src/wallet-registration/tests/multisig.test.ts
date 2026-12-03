@@ -1,6 +1,6 @@
 import { toBinary } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import vectors from '../../../docs/kalvora-js-protocol-handoff-2026-11-25/tests/transactions/falcon_wallet_vectors.json';
 import { WalletRegistrationSchema } from '../../../proto/generated/txn_pb.js';
@@ -37,6 +37,27 @@ describe('multisig room wallet', () => {
     for (const n of [0, -1, 1.5, 3, NaN]) expect(() => createMultisigWallet(keys, n)).toThrow('threshold');
     expect(() => createMultisigWallet([keys[0]!], 1)).toThrow('members');
     expect(() => createMultisigWallet(Array(65).fill(keys[0]), 1)).toThrow('members');
+  });
+
+  it('retains the registration deadline and timestamp across a multi-day approval', async () => {
+    const params = { networkName: 'kal_proto' as const, genesisHash: 'ab'.repeat(32) };
+    const a = FalconWallet.generate(params), b = FalconWallet.generate(params);
+    const room = [a.publicKey, b.publicKey];
+    const terms = { chainId: a.chainId, validatorVersion: 200044, feeAmountParts: '123', timestampMs: 1700000123,
+      timestamp: { seconds: 1700000n, nanos: 123000007 }, expiresAt: { seconds: 1900000n, nanos: 3 } };
+    const now = vi.spyOn(Date, 'now').mockReturnValue(terms.timestampMs);
+    try {
+      const first = await signMultisigRegistration(room, 2, terms, a);
+      now.mockReturnValue(terms.timestampMs + 2 * 86400000);
+      const second = await signMultisigRegistration(room, 2, terms, b);
+      const signed = await assembleMultisigRegistration(room, 2, terms, [first, second]);
+      expect(signed.base?.timestamp).toMatchObject(terms.timestamp);
+      expect(signed.base?.expiresAt).toMatchObject(terms.expiresAt);
+      expect(signed.base?.publicKey?.witnesses).toHaveLength(2);
+      expect(() => prepareMultisigRegistration(room, 1, terms)).toThrow('multisig policy');
+      const options = { ...terms, nonce: 1, grpcConfig: { transactionContext: terms } };
+      await expect(buildWalletRegistration({ rawPublicKey: a.rawPublicKey, variant: a.variant }, options)).rejects.toThrow('multisig');
+    } finally { now.mockRestore(); }
   });
 
   it('reconstructs the standard registration bytes on two devices, verifies witnesses, and rejects tampering', async () => {

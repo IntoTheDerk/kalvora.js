@@ -52,6 +52,10 @@ describe('registered Falcon class policies', () => {
     expect(upper.length).toBe(3);
     expect(upper).toEqual(expect.arrayContaining([0, 1]));
     expect(() => multisigFeeProofSlots(treasury, [1])).toThrow();
+    const singleOrPair = { classIds: [1, 2, 2], patterns: [[{ classId: 1, required: 1 }], [{ classId: 2, required: 2 }]] };
+    expect(selectMultisigWitnessSlots(singleOrPair, [0, 1, 2], true)).toEqual([1, 2]);
+    expect(selectMultisigWitnessSlots(singleOrPair, [0, 1], true)).toBeNull();
+    expect(multisigFeeProofSlots(singleOrPair, [1, 2, 1], true)).toEqual([1, 2]);
   });
 
   it('keeps classes with reordered participant keys and cryptographically validates both signing paths', async () => {
