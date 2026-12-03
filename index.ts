@@ -166,6 +166,7 @@ export {
 } from './src/shared/tx/standard.js';
 
 // Coin transfers (CoinTXN)
+export * from './src/coin-txn/multisig.js';
 export {
   buildCoinTXN,
   buildCoinTransfer,
