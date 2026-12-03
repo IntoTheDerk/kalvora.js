@@ -1,0 +1,39 @@
+[
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "passphrase": "",
+    "variant": 1,
+    "accountIndex": 0,
+    "seed48": "ef2b98c00904442048a96bc7c46ced38df4030b1f92cd5ac21b3cf352b4f7d367a12dc180e16fd0597ce1e76ce4a5a7c",
+    "publicKeySha256": "91d6e18d720458f4ebe74cc6bd9ae5f1523169d63cf4bd84788a89224f5c5376",
+    "walletAddress": "AvHbQHSx9x4P9CUZX8itFYbPo73QyXg8gVaFtbJYqDwV",
+    "publicKey": "339LABkfr3hEUFzDivnR7ASQn8APzuRG2tTne5ghvjE5WbLKM6tLQZh2smdw8VwfNdfXJAfQAc15CYe7GRBxvfcYsNrFuJJ12Wue3aqp8bKnfZdywtNqJ6UwyEZYfN3Goa9t52nqTHubgkGJcv68NhtJLuzRt6YirFgChnNFadyY4AaZsvNrS9RzJZntxD9BWU1ykEjxjG3J7jR11KuJcGVGvLSQaj4t91uPmhMqNSAbnMoNrJBKVGgHja3dpyh8D9NCVrJcDYj3rPPVyLhX8LKW9j3Ln7yFNWdvANgRSgvXqXtyMNMe9KCYpig8kZFJReML8dNeABjHbTPvdMYbuAugxvkMvq9qpTTn1Q2kKS6oy8qtbqReVS6f4XKB3AmqiEhhJ3y6D3BuZffLwriitaCLvC7FwTdMKgcyXaXSvNnCjK1hRgB8ufmkkzKppSukCQS8jH13oW3QGeMj9YJNxkHWgEFD5agLpgxguvVUZw2S2fnrHLeAnQ5HvRGZ8jAjUNF2yAdVPP1ns4KsTidZauEhkh2ssrjSjujugzgdjMBq5BfqyoKcAWPHbxFgixLAbommURcNNe6FXw8pJMMj2pp4aE2Ezki7tFALgf5xR4s41fA5jscjCoTuinZzXhttFpRYGtpWxkGmRca9BFfHfqz4AN4Psae818ebArPfFNHowHj1zEV2jThi7dszNRYiDrAFzkaYVUnTXBRoNwTEXbAgZDdrcqEFMmSH4yB7LznYRDArfKa1PbieEwrvJmqCia7AFWQVX9CMdWNqVhfKjjNJVsK1RdreWtbGLqnQ6j2SYyJ9qJhKuWbk2qBpPyiDZHzypKCfDzzvsFSqYRxXUgbBug75dQBUiquLHrJ9LiabDUgsYQjAWC87TvZJYdQU4mimc18tTMiKHm4WxGTFv2bjYfjcAUwDkrvZms3tFR4Nj6wsWKb8c5XH5SynYHvizz58EnTsaEY5DKnKdJzY2Rg8X49Kc1cGhk5DDcafMV1G2LhJ8W5aegNkcmzK75SPC5C7YVRcvMMivUgsTuxmeMZJMBnqH2QUqTjriGeqKZQLU8RdTnh3X9KsPXkv2Zmk9hWLrxbbXFNob6DkAhpZMnEvQsZzcT4YqqBDJe5b7qjP8SKfkzEpQzhu8FpnWX3uny28ySrbFbknWA7mcyEmL3ibPcfBXoNhA3xQ7A617LoxYakvbKwQj8BpmUDvziumoefaGh2PB"
+  },
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "passphrase": "",
+    "variant": 1,
+    "accountIndex": 1,
+    "seed48": "7d9cc106d65d8b8b433cb3caff3b270a003411731e022c5958649c1b29b93ac09b1b4c0b2d57605633a3aba9c05ac50d",
+    "publicKeySha256": "5ef449135c431eb873540c05cbced7efca5fb9c24f4149768a67c44dbf006f3a",
+    "walletAddress": "BrkjQkGbWHGTaUXC34QNpyk4cdoCQsJwBZcN3wUsDTgo"
+  },
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "passphrase": "TREZOR",
+    "variant": 2,
+    "accountIndex": 0,
+    "seed48": "5886f8a2c09bc717aaec5a33bbcb3abc85d85b3a5d5a8bee4e3075f060c25842fe0dcde38bf71331d6577039ce77c276",
+    "publicKeySha256": "711ac03f2090949d7b553c37f2981aeb6776c07d369cdff7f1f040f22a3b39ee",
+    "walletAddress": "2aQVLT3RBKcM8aTjkbz34R8YKEwXsEbWQXTHo45dvJpB"
+  },
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "passphrase": "é",
+    "variant": 1,
+    "accountIndex": 2147483647,
+    "seed48": "ab26eafc21a6b799aff0b546e3edd5f148cca74cbf143d2074da41de5075d97335ba59612f05d49e0ecdf31f90195b42",
+    "publicKeySha256": "a473e1c2c6fa63d6bc50f41306a60b0e1223e2b6c5f1933f81af47c092ab0a7d",
+    "walletAddress": "HSz5Fizic5P4wrf93ZE7FTj3S5dpuL2Tec9N48EwNYtu"
+  }
+]

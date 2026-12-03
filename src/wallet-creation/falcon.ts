@@ -1,4 +1,9 @@
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha512 } from '@noble/hashes/sha2.js';
+import { shake256 } from '@noble/hashes/sha3.js';
+import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { falcon512padded, falcon1024padded } from '@noble/post-quantum/falcon.js';
+import { mnemonicToSeedSync, validateMnemonic, wordlists } from 'bip39';
 import bs58 from 'bs58';
 
 import type { FalconVariant, WalletHash } from '../../proto/generated/txn_pb.js';
@@ -29,6 +34,47 @@ export interface FalconKeyOptions {
   networkName: 'kal_main' | 'kal_proto';
   variant?: FalconVariant;
   walletHash?: WalletHash;
+}
+
+/** Stable recovery identifiers used as the first SLIP-0021 child label. */
+export const FALCON_HD_V1 = 'Kalvora Falcon HD v1';
+export const FALCON_HD_V2 = 'Kalvora Falcon HD v2';
+
+/** V2 derives by variant and index. Only the earlier v1 profile derives by network. */
+export type FalconHDOptions = Pick<FalconKeyOptions, 'variant' | 'walletHash'> & {
+  /** Integer from 0 through 2^31 - 1. Defaults to the first account, 0. */
+  accountIndex?: number;
+} & (
+  | { scheme?: typeof FALCON_HD_V2; networkName?: FalconKeyOptions['networkName'] }
+  | { scheme: typeof FALCON_HD_V1; networkName: FalconKeyOptions['networkName'] }
+);
+
+// SLIP-0021 uses the left half for child derivation and the right half for key material.
+function falconAccountSeed(seed: Uint8Array, options: FalconHDOptions, variant: FalconVariant): Uint8Array {
+  abytes(seed, 64, 'BIP39 seed');
+  const { scheme = FALCON_HD_V2, accountIndex = 0, networkName } = options;
+  if (scheme !== FALCON_HD_V1 && scheme !== FALCON_HD_V2) throw new Error('Unknown Falcon HD scheme');
+  if (networkName !== undefined && networkName !== 'kal_main' && networkName !== 'kal_proto') throw new Error('Unknown Falcon network');
+  if (!Number.isInteger(accountIndex) || accountIndex < 0 || accountIndex > 0x7fffffff) {
+    throw new RangeError('Falcon accountIndex must be an integer from 0 through 2147483647');
+  }
+  const labels: string[] = [scheme];
+  if (scheme === FALCON_HD_V1) {
+    if (networkName === undefined) throw new Error('Falcon HD v1 recovery requires the original network');
+    labels.push(networkName);
+  }
+  labels.push(variant === FALCON_VARIANT.FALCON_512 ? 'Falcon-512' : 'Falcon-1024', String(accountIndex));
+  let node = hmac(sha512, utf8ToBytes('Symmetric key seed'), seed);
+  try {
+    for (const label of labels) {
+      const child = hmac(sha512, node.subarray(0, 32), concatBytes(Uint8Array.of(0), utf8ToBytes(label)));
+      node.fill(0);
+      node = child;
+    }
+    return shake256(node.subarray(32), { dkLen: 48 });
+  } finally {
+    node.fill(0);
+  }
 }
 
 export interface FalconWalletOptions extends FalconKeyOptions {
@@ -108,6 +154,34 @@ abstract class FalconSigner implements KalvoraSigner {
 
 /** Offline Falcon key. Supply the current transaction context when building a chain transaction. */
 export class FalconKey extends FalconSigner {
+  /** Recover a numbered account from a 64-byte BIP39 seed. The caller retains ownership of the seed. */
+  static fromSeed(seed: Uint8Array, options: FalconHDOptions = {}): FalconKey {
+    const { networkName = 'kal_main', variant = FALCON_VARIANT.FALCON_512, walletHash = WALLET_HASH.BLAKE3_256 } = options;
+    if (!Object.values<number>(WALLET_HASH).includes(walletHash)) throw new Error('Unknown wallet hash');
+    const falcon = algorithm(variant);
+    const accountSeed = falconAccountSeed(seed, options, variant);
+    try {
+      return new FalconKey({ networkName, variant, walletHash }, falcon.keygen(accountSeed));
+    } finally {
+      accountSeed.fill(0);
+    }
+  }
+
+  /** Recover a numbered account from an English BIP39 mnemonic and optional BIP39 passphrase. */
+  static fromMnemonic(mnemonic: string, options: FalconHDOptions & { passphrase?: string } = {}): FalconKey {
+    const { passphrase = '' } = options;
+    if (typeof passphrase !== 'string') throw new TypeError('BIP39 passphrase must be a string');
+    if (typeof mnemonic !== 'string' || !wordlists.english || !validateMnemonic(mnemonic, wordlists.english)) {
+      throw new Error('Invalid English BIP39 mnemonic');
+    }
+    const seed = mnemonicToSeedSync(mnemonic, passphrase);
+    try {
+      return FalconKey.fromSeed(seed, options);
+    } finally {
+      seed.fill(0);
+    }
+  }
+
   static generate(options: FalconKeyOptions): FalconKey {
     return new FalconKey(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen());
   }

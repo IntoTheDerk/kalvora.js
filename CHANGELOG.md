@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is `0.0.x`, any
 release may change APIs; pin an exact version.
 
+## [Unreleased]
+
+### Added
+
+- Create and recover numbered Falcon accounts from one BIP-39 phrase with
+  `FalconKey.fromMnemonic` or from its 64-byte seed with `FalconKey.fromSeed`.
+  The default v2 profile derives each variant and account index once across
+  Kalvora networks. Recover an account from the network-bound v1 Git preview
+  by passing `scheme: FALCON_HD_V1` and its original `networkName`.
+  [Recovery specifications and public vectors](docs/guides/falcon-hd.md)
+
 ## [0.0.2-alpha.0] — prerelease
 
 ### Added
