@@ -32,12 +32,21 @@ export function validateClassPolicy(policy: MultisigClassPolicy): void {
   }
 }
 
+/** Including any member of one of these classes would satisfy a one-member pattern. */
+export function singletonPolicyClasses(policy: MultisigClassPolicy): Set<number> {
+  return new Set(policy.patterns.flatMap(pattern =>
+    pattern.reduce((sum, t) => sum + t.required, 0) === 1 ? pattern.filter(t => t.required === 1).map(t => t.classId) : []
+  ));
+}
+
 /** Slots are already sorted in the caller's preferred order within each class. */
-function eligibleSets(policy: MultisigClassPolicy, slots: readonly number[]): number[][] {
+function eligibleSets(policy: MultisigClassPolicy, slots: readonly number[], requireMultisig: boolean): number[][] {
   const byClass = new Map<number, number[]>();
+  const singletonClasses = requireMultisig ? singletonPolicyClasses(policy) : new Set<number>();
   for (const slot of slots) {
     const id = policy.classIds[slot];
     if (id === undefined) throw new Error('No class at the requested member slot');
+    if (singletonClasses.has(id)) continue;
     const group = byClass.get(id) ?? [];
     group.push(slot);
     byClass.set(id, group);
@@ -52,16 +61,16 @@ function eligibleSets(policy: MultisigClassPolicy, slots: readonly number[]): nu
 }
 
 /** Prefer fewer witnesses, breaking ties by original pattern order and then ascending slot. */
-export function selectMultisigWitnessSlots(policy: MultisigClassPolicy, available: readonly number[]): number[] | null {
+export function selectMultisigWitnessSlots(policy: MultisigClassPolicy, available: readonly number[], requireMultisig = false): number[] | null {
   validateClassPolicy(policy);
   const present = new Set(available);
   const slots = [...policy.classIds.keys()].filter(slot => present.has(slot));
-  const choices = eligibleSets(policy, slots);
+  const choices = eligibleSets(policy, slots, requireMultisig);
   return choices.sort((a, b) => a.length - b.length)[0] ?? null;
 }
 
 /** A conservative fee proof covering the largest eligible witness bytes and verification count. */
-export function multisigFeeProofSlots(policy: MultisigClassPolicy, variants: readonly (1 | 2)[]): number[] {
+export function multisigFeeProofSlots(policy: MultisigClassPolicy, variants: readonly (1 | 2)[], requireMultisig = false): number[] {
   validateClassPolicy(policy);
   if (!Array.isArray(variants) || variants.length !== policy.classIds.length || !Array.from(variants).every(v => v === 1 || v === 2)) {
     throw new Error('Supply one Falcon variant per member');
@@ -73,7 +82,7 @@ export function multisigFeeProofSlots(policy: MultisigClassPolicy, variants: rea
     return falconSignatureSize(variant) + 6 + (slot === 0 ? 0 : 2);
   };
   const largestFirst = Array.from(variants.keys()).sort((a, b) => size(b) - size(a) || a - b);
-  const choices = eligibleSets(policy, largestFirst);
+  const choices = eligibleSets(policy, largestFirst, requireMultisig);
   const bytes = (slots: number[]) => slots.reduce((total, slot) => total + size(slot), 0);
   const count = Math.max(...choices.map(s => s.length));
   const selected = choices.sort((a, b) => bytes(b) - bytes(a) || b.length - a.length)[0];

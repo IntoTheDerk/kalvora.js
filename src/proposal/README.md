@@ -76,6 +76,12 @@ is the numeric identifier assigned at acceptance. Use the proposal transaction
 hash for `getProposalDetail` and votes. Acceptance of the outer proposal starts
 its lifecycle. Execution of its children requires a subsequent committed outcome.
 
+All three fields must be nonblank, NFC and well-formed Unicode without hidden
+formatting or unsupported control characters. Title and synopsis must stay on
+one line without outer whitespace. The Markdown body permits tabs and LF and
+preserves leading indentation, trailing spaces and final newlines exactly;
+the builder never trims or normalizes authored text. CR remains unsupported.
+
 ## Proposal with a governance vote action
 
 This binary proposal asks the governing contract to vote YES in the target

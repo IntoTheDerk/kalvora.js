@@ -7,29 +7,28 @@
  * `GetAllAuthorizedFees`.
  */
 
-import { create, fromBinary, toBinary, type Message } from '@bufbuild/protobuf';
+import { create } from '@bufbuild/protobuf';
 
 import {
   GOVERNANCE_TYPE,
   GovernanceOptionTXNSSchema,
   GovernanceProposalSchema,
   ProposalType,
-  type BaseTXN,
   type GovernanceProposal,
   type GovernanceTXN,
   type PreGovernance
 } from '../../proto/generated/txn_pb.js';
 import { createQueryClient } from '../query/api-client.js';
 import { isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
-import { createTransactionHash } from '../shared/crypto/signature-utils.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
+import { validateGovernanceActionBranch } from '../shared/tx/admission.js';
+import { transactionTimestamp, type TransactionTimestamp } from '../shared/tx/expiry.js';
 import {
   buildStandardTransaction,
   requireContractId,
   type StandardTXNOptions
 } from '../shared/tx/standard.js';
-import { bytesEqual, bytesToHex } from '../shared/utils/byte-utils.js';
-import { governanceChildSchema } from '../sign/resources.js';
+import { bytesToHex } from '../shared/utils/byte-utils.js';
 
 import {
   assertBasisPoints,
@@ -72,7 +71,8 @@ export interface GovernanceProposalInput {
   governance?: GovernanceFeeContext;
 }
 
-function assertProposalWindow(input: GovernanceProposalInput, expectedAcceptance: Date): void {
+function assertProposalWindow(input: GovernanceProposalInput, expectedAcceptance: TransactionTimestamp): void {
+  const acceptanceSeconds = Number(transactionTimestamp(expectedAcceptance).seconds);
   if (input.granular || input.governance?.type === GOVERNANCE_TYPE.GRANULAR) {
     const rules = input.granular;
     if (!rules || (input.governance && input.governance.type !== GOVERNANCE_TYPE.GRANULAR)) {
@@ -81,7 +81,7 @@ function assertProposalWindow(input: GovernanceProposalInput, expectedAcceptance
     const start = input.startTimestamp?.getTime();
     const end = input.endTimestamp?.getTime();
     if (start === undefined || end === undefined || !Number.isInteger(start / 1000) || !Number.isInteger(end / 1000) ||
-        start >= end || end <= expectedAcceptance.getTime() || end > expectedAcceptance.getTime() + 90 * 86400000) {
+        start >= end || end / 1000 <= acceptanceSeconds || end / 1000 > acceptanceSeconds + 90 * 86400) {
       throw new Error('Granular proposals need whole-second start < end, ending within 90 days after acceptance');
     }
     assertBasisPoints(rules.threshold, 'threshold');
@@ -105,7 +105,7 @@ function assertProposalWindow(input: GovernanceProposalInput, expectedAcceptance
     if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
       throw new Error('startTimestamp must be earlier than endTimestamp');
     }
-    if (end > Math.floor(expectedAcceptance.getTime() / 1000) + 90 * 86400) {
+    if (end > acceptanceSeconds + 90 * 86400) {
       throw new Error('Adaptive proposals must end within 90 days after acceptance');
     }
     return;
@@ -135,27 +135,6 @@ function councilStepCount(input: GovernanceProposalInput): number {
   return total;
 }
 
-function validateActionBranch(actions: readonly GovernanceTXN[], authority: Uint8Array): void {
-  const hashes = new Set<string>();
-  for (const action of actions) {
-    const schema = governanceChildSchema(action.txnType);
-    const message = fromBinary(schema, action.serializedTxn) as Message & { base?: BaseTXN };
-    const base = message.base;
-    if (!base?.publicKey?.governanceAuth || !bytesEqual(base.publicKey.governanceAuth, authority)) {
-      throw new Error('Governance action must use the proposal contract authority');
-    }
-    if (base.feePayer || base.interfaceFee !== undefined || base.interfaceFeeId !== undefined || base.interfaceAddress !== undefined) {
-      throw new Error('Governance actions cannot contain a sponsor or interface fees');
-    }
-    if (!base.hash || !bytesEqual(base.hash, action.txnHash)) throw new Error('Governance action hash mismatch');
-    delete base.hash;
-    if (!bytesEqual(createTransactionHash(toBinary(schema, message)), action.txnHash)) throw new Error('Governance action hash mismatch');
-    const hash = bytesToHex(action.txnHash);
-    if (hashes.has(hash)) throw new Error('Duplicate governance action within a branch');
-    hashes.add(hash);
-  }
-}
-
 /**
  * Build an unsigned `GovernanceProposal`.
  *
@@ -182,8 +161,8 @@ export async function buildGovernanceProposalTXN(
   });
   assertProposalWindow(input, options.timestamp ?? new Date());
   const authority = new TextEncoder().encode(`gov_${contractId}`);
-  validateActionBranch(input.governanceTxn ?? [], authority);
-  for (const option of input.governanceOptionTxns ?? []) validateActionBranch(option.governanceTxn, authority);
+  validateGovernanceActionBranch(input.governanceTxn ?? [], authority, options.grpcConfig?.transactionContext);
+  for (const option of input.governanceOptionTxns ?? []) validateGovernanceActionBranch(option.governanceTxn, authority, options.grpcConfig?.transactionContext);
   const councilCount = councilStepCount(input);
   if (options.feeAmountParts === undefined && !input.governance) {
     throw new Error('governance snapshot is required to size the proposal fee for every stage');

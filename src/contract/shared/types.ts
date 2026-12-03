@@ -15,13 +15,14 @@ import type {
   CONTRACT_TYPE
 } from '../../../proto/generated/txn_pb.js';
 import type { ProofLayout } from '../../shared/fee-calculators/proof-layout.js';
+import type { TransactionTimeOptions } from '../../shared/tx/expiry.js';
 import type { SigningKey } from '../../sign/builder.js';
 import type { GRPCConfig } from '../../types/index.js';
 
 /**
  * Contract creation options
  */
-export interface CreateContractOptions {
+export interface CreateContractOptions extends TransactionTimeOptions {
   /** Contract version (typically major_minorxxx_patchxxx for new contracts ie 1000000 for version 1.0.0) */
   contractVersion: bigint;
   /** Contract symbol (e.g., 'KALV') */
@@ -95,7 +96,7 @@ export interface CreateContractOptions {
 /**
  * Contract update options
  */
-export interface UpdateContractOptions {
+export interface UpdateContractOptions extends TransactionTimeOptions {
   /** Contract ID to update */
   contractId: string;
   /** Contract version (must be current version + 1) */

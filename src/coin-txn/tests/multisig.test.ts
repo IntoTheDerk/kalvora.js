@@ -12,6 +12,7 @@ import { FalconWallet } from '../../wallet-creation/falcon.js';
 import { createMultisigWallet, type MultisigClassPolicy } from '../../wallet-registration/multisig.js';
 import { assembleMultisigTransfer, assertMultisigTransferCurrent, prepareMultisigTransfer, quoteMultisigTransfer,
   signMultisigTransfer, verifyMultisigTransferWitness, type MultisigTransferTerms } from '../multisig.js';
+import { createCoinTXN } from '../transaction.js';
 
 vi.unmock('@connectrpc/connect');
 vi.unmock('@connectrpc/connect-web');
@@ -67,9 +68,62 @@ describe('detached native policy wallet Coin approvals', () => {
     const now = vi.spyOn(Date,'now').mockReturnValue(live.timestampMs);
     try {
       await expect(signMultisigTransfer(created,live,{ ...alice, sign:bytes => {
-        now.mockReturnValue(live.timestampMs+600000); return alice.sign(bytes);
+        now.mockReturnValue(live.timestampMs+600001); return alice.sign(bytes);
       } })).rejects.toThrow('ten-minute');
     } finally {now.mockRestore();}
+  });
+
+  it('uses the same exact terms across two days and rejects a changed deadline', async () => {
+    const alice = FalconWallet.generate(network), bob = FalconWallet.generate(network);
+    const treasury = createMultisigWallet([alice.publicKey, bob.publicKey], 2);
+    const timestamp = { seconds: 1728000000n, nanos: 123456789 };
+    const expiresAt = { seconds: timestamp.seconds + 3n * 86400n, nanos: 123456788 };
+    const draft = { ...terms, chainId: alice.chainId, validatorVersion: 200044, walletAddress: treasury.address,
+      timestampMs: Number(timestamp.seconds) * 1000 + 123, timestamp, expiresAt };
+    const now = vi.spyOn(Date, 'now').mockReturnValue(draft.timestampMs);
+    try {
+      const before = prepareMultisigTransfer(treasury, draft);
+      const first = await signMultisigTransfer(treasury, draft, alice);
+      now.mockReturnValue(draft.timestampMs + 2 * 86400000);
+      const second = await signMultisigTransfer(treasury, draft, bob);
+      expect(prepareMultisigTransfer(treasury, draft).signingBytes).toEqual(before.signingBytes);
+      const signed = await assembleMultisigTransfer(treasury, draft, [second, first]);
+      expect(signed.base?.expiresAt).toMatchObject(expiresAt);
+      expect(signed.base?.timestamp).toMatchObject(timestamp);
+      expect(verifyMultisigTransferWitness(treasury, { ...draft, expiresAt: { ...expiresAt, nanos: 123456789 } }, first)).toBe(false);
+      expect(() => prepareMultisigTransfer(treasury, { ...draft, timestampMs: draft.timestampMs + 1 })).toThrow('disagree');
+      const singleton = createMultisigWallet([alice.publicKey, bob.publicKey], 1);
+      expect(() => prepareMultisigTransfer(singleton, { ...draft, walletAddress: singleton.address })).toThrow('pattern');
+    } finally { now.mockRestore(); }
+  });
+
+  it('builds and signs a mixed treasury Coin with an empty treasury slot and the wallet nonce', async () => {
+    const a = FalconWallet.generate(network), b = FalconWallet.generate(network);
+    const wallet = createMultisigWallet([a.publicKey, b.publicKey], 2);
+    const members = wallet.memberAddresses.map((address, slot) => ({ slot, signer: address === a.address ? a : b }));
+    const token = create(TokenFeeInfoSchema, { contractId: KALVORA_NATIVE_TOKEN, denomination: '1', rate: '1000000000000000000', authorized: true });
+    const quotedProofs: number[][] = [];
+    const transport = createRouterTransport(({ service }) => service(APIService, {
+      baseFee: request => {
+        quotedProofs.push(request.publicKey?.witnesses.map(w => w.signature.length) ?? []);
+        return { byteFee: '1000000000000000000', keyFee: '1', newWalletFee: '0' };
+      }
+    }));
+    const treasury = `gov_${KALVORA_NATIVE_TOKEN}`;
+    const timestamp = { seconds: 1000n, nanos: 26 };
+    const expiresAt = { seconds: 174000n, nanos: 25 };
+    const transaction = await createCoinTXN([
+      { publicKey: treasury, amount: '7', feePercent: '100' },
+      { signer: { policy: wallet.policy, walletHash: 1, members }, amount: '1', nonce: 4n, feePercent: '0' }
+    ], [{ to: a.address, amount: '8' }], token.contractId, { needsInitialization: false }, '',
+    { transport, transactionContext: { chainId: a.chainId, validatorVersion: 200044 } },
+    { tokenInfoMap: new Map([[token.contractId, token]]), timestamp, expiresAt });
+    expect(transaction.base?.publicKey?.governanceAuth).toEqual(new TextEncoder().encode(treasury));
+    expect(transaction.base?.expiresAt).toMatchObject(expiresAt);
+    expect(transaction.auth?.nonce).toEqual([0n, 4n]);
+    expect(transaction.auth?.signature).toEqual([new Uint8Array(), new Uint8Array()]);
+    expect(transaction.auth?.publicKey[1]?.witnesses.map(w => w.slot)).toEqual([0, 1]);
+    expect(quotedProofs).toEqual([[], [666, 666]]);
   });
 
   it('quotes only the finalized policy with its own next nonce, eligible fee witnesses and adequate balance', async () => {
@@ -114,12 +168,18 @@ describe('detached native policy wallet Coin approvals', () => {
     expect(got.nonce).toBe('9');expect(got.walletAddress).toBe(created.address);
     expect(BigInt(got.feeAmountParts)).toBeGreaterThan(0n);
     expect(recipients).toEqual([terms.recipient]);
+    const expiresAt = { seconds: BigInt(Math.floor(got.timestampMs / 1000) + 172800), nanos: 1 };
+    const longer = await quoteMultisigTransfer(created, terms.recipient, '11',
+      { ...config, transactionContext: { ...config.transactionContext, validatorVersion: 200044 } },
+      { timestamp: new Date(got.timestampMs), expiresAt });
+    expect(longer.expiresAt).toEqual(expiresAt);
+    expect(BigInt(longer.feeAmountParts)).toBeGreaterThan(BigInt(got.feeAmountParts));
     recipientBalance = '0';
     const existingEmpty = await quoteMultisigTransfer(created, terms.recipient, '11', config, got.timestampMs);
     expect(existingEmpty.feeAmountParts).toBe(got.feeAmountParts);
     recipientBalance = Code.NotFound;
     const firstReceipt = await quoteMultisigTransfer(created, terms.recipient, '11', config, got.timestampMs);
-    expect(recipients).toEqual(Array(3).fill(terms.recipient));
+    expect(recipients).toEqual(Array(4).fill(terms.recipient));
     // The scheduled 100-part initialization fee receives the same 5% buffer as the base fee.
     expect(BigInt(firstReceipt.feeAmountParts)).toBe(BigInt(got.feeAmountParts) + 105n);
     recipientBalance = Code.Unavailable;

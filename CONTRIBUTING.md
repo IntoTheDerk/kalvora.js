@@ -9,11 +9,23 @@ Thanks for your interest in contributing. This project is community-run — ever
 ```bash
 git clone https://github.com/intothederk/kalvora.js.git
 cd kalvora.js
-npm install
-npm run proto:install
-npm run build:proto
-npm run build
+npm ci
 ```
+
+The standard `prepare` lifecycle installs the separately locked protobuf build
+dependencies and runs the SDK build, producing the ignored `dist/` exports and
+generated protobuf bindings. It also runs when npm installs a Git dependency.
+Use an exact reviewed commit, for example
+`git+https://github.com/intothederk/kalvora.js.git#<full-commit-sha>`; no npm
+publication is required. The SHA pins SDK source, not an immutable prebuilt
+artifact. Dependency/code-generator installation needs network access or a
+populated cache. Lifecycle scripts must be enabled, and the build currently
+requires the optional Solana dependencies for its root exports and CJS bundle.
+The hook builds and validates bundles; it does not publish or run live tests.
+
+After source edits, run `npm run build` explicitly. To set up a checkout without
+running the lifecycle immediately, use `npm ci --ignore-scripts`, then install
+the protobuf dependencies and run the build yourself before importing the SDK.
 
 Verify everything is working:
 
@@ -66,11 +78,23 @@ Keep PRs focused. One feature or fix per PR is easier to review than a grab-bag 
 
 In your PR description, explain **what** changed and **why**. If there's a related issue, reference it. If the change affects the public API, call that out explicitly.
 
-All PRs should pass linting, type-checking, and tests before requesting review. CI runs `validate` and `build` on Node 20 and 24 for every PR.
+All PRs should pass linting, type-checking, and tests before requesting review. CI runs `validate` and `build` on Node 20, 24 and 26 for every PR.
 
 Title the PR in [Conventional Commits](https://www.conventionalcommits.org/) style (`fix(query): ...`, `feat!: ...`). PRs are **squash-merged**, so the PR title and description become the single commit on `main`; your branch's individual commits don't need to be tidy, and the branch is deleted after merge. To catch up with `main`, merge or rebase your branch as you prefer, but never force-push `main`.
 
 Don't add AI attribution: no `Co-Authored-By:` trailers naming an AI tool and no "Generated with ..." lines in commits or PR descriptions. CI rejects PRs that contain them.
+
+## Development integration
+
+`dev` consolidates reviewed changes for testing by SDK consumers. It starts from
+`main` and runs the same Node 20, 24 and 26 validation and build checks on every push.
+Open a public pull request targeting `dev` for integration work, wait for all CI
+checks to pass, resolve review findings, and squash-merge it. Never force-push
+shared branches or bypass branch protections.
+
+Changes intended for a release must also be reviewed in a pull request targeting
+`main`. Testing against `dev` does not change the version published to npm; pin
+an exact released version or reviewed commit when integrating a consumer.
 
 ## Releases
 

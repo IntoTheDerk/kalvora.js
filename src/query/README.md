@@ -108,7 +108,7 @@ accepted heartbeat or produced block. `lastSignedHeartbeatTimeSeconds` tracks
 only the last accepted signed heartbeat and survives owner lifecycle changes.
 
 If submission times out, reconcile the original signed hash, committed nonce
-and registry before retrying the same bytes within the validator's ±10-minute
+and registry before retrying the same bytes within the transaction's signed
 timestamp window. A newly signed Falcon transaction can have a different hash.
 
 ## Verified behaviour (live node, 2026-09)

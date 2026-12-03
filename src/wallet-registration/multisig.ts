@@ -5,12 +5,13 @@ import { WalletPolicySchema, WalletRegistrationSchema } from '../../proto/genera
 import { decodeFalconPublicKey } from '../adapter/signing-account.js';
 import { decodeWalletAddress, deriveFalconAddress, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { buildStandardBaseTXN } from '../shared/tx/base.js';
+import { assertTransactionTimeWindow, multisigTransactionTimes, type MultisigTimeTerms } from '../shared/tx/expiry.js';
 import { parseUint256 } from '../shared/tx/standard.js';
 import type { TransactionContext } from '../sign/context.js';
 import { getTransactionSigningBytes, signAndFinalize, singleProof } from '../sign/finalize.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 
-import { validateClassPolicy, type MultisigClassPolicy } from './class-policy.js';
+import { selectMultisigWitnessSlots, singletonPolicyClasses, validateClassPolicy, type MultisigClassPolicy } from './class-policy.js';
 import { derivePolicyAddress } from './policy.js';
 
 export { selectMultisigWitnessSlots, multisigFeeProofSlots, type MultisigClassPolicy } from './class-policy.js';
@@ -94,11 +95,9 @@ export function importMultisigWallet(memberAddresses: readonly string[], thresho
   return wallet;
 }
 
-export interface MultisigRegistrationTerms extends TransactionContext {
+export interface MultisigRegistrationTerms extends TransactionContext, MultisigTimeTerms {
   /** Authorized maximum in the native KAL fee instrument's smallest units. */
   feeAmountParts: string;
-  /** Millisecond Unix timestamp agreed by all signers. */
-  timestampMs: number;
 }
 
 export interface MultisigRegistrationWitness {
@@ -110,13 +109,15 @@ function prepareRegistration(members: ReturnType<typeof sortedMembers>, patterns
   if (typeof terms.feeAmountParts !== 'string' || !/^[1-9][0-9]{0,77}$/u.test(terms.feeAmountParts)) {
     throw new Error('A positive canonical fee cap in native KAL parts is required');
   }
-  if (!Number.isSafeInteger(terms.timestampMs) || Math.abs(Date.now() - terms.timestampMs) >= 600_000) {
-    throw new Error('Registration timestamp is outside the ten-minute signing window');
+  const times = multisigTransactionTimes(terms, terms);
+  assertTransactionTimeWindow(times, new Date(Date.now()), terms);
+  if (times.expiresAt && !selectMultisigWitnessSlots({ classIds: members.map(m => m.classId), patterns }, members.map((_, i) => i), true)) {
+    throw new Error('No proposed multisig policy pattern can authorize expiresAt');
   }
   const wallet = walletFromSlots(members, patterns);
   const base = buildStandardBaseTXN({
     publicKeyId: wallet.address, feeAmountParts: parseUint256(terms.feeAmountParts, 'fee cap', false),
-    nonce: 1n, timestamp: new Date(terms.timestampMs), context: terms
+    nonce: 1n, ...times, context: terms
   }, WalletRegistrationSchema.typeName);
   const transaction = create(WalletRegistrationSchema, { base, walletHash, identity: { case: 'policy', value: wallet.policy } });
   return { wallet, transaction, signingBytes: getTransactionSigningBytes(transaction, terms) };
@@ -142,7 +143,9 @@ export async function signMultisigRegistration(
   if (!member) throw new Error('Signer is not a member of this policy');
   const base = transaction.base;
   if (!base) throw new Error('Missing registration base');
+  if (base.expiresAt && singletonPolicyClasses(rules).has(member.classId)) throw new Error('A singleton policy proof cannot authorize expiresAt');
   const signature = await singleProof(signer, member.address, signingBytes, base.chainId);
+  assertTransactionTimeWindow(base, new Date(Date.now()), terms);
   return { slot, signature };
 }
 

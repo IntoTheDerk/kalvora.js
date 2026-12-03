@@ -4,9 +4,10 @@ import { WalletHash, WalletRegistrationSchema, type FalconVariant, type WalletPo
 import { deriveFalconAddress } from '../shared/crypto/falcon-address.js';
 import { buildStandardTransaction, type StandardTXNOptions } from '../shared/tx/standard.js';
 
+import { selectMultisigWitnessSlots } from './class-policy.js';
 import { derivePolicyAddress, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
 
-export { derivePolicyAddress, encodePolicyDescriptor, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
+export { derivePolicyAddress, encodePolicyDescriptor, policyAllowsExpiry, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
 
 export * from './multisig.js';
 
@@ -19,6 +20,9 @@ export type WalletRegistrationInput = { walletHash?: WalletHash } & (
 export async function buildWalletRegistration(input: WalletRegistrationInput, options: StandardTXNOptions = {}) {
   const walletHash = input.walletHash ?? WalletHash.BLAKE3_256;
   const isPolicy = 'policy' in input;
+  if (options.expiresAt !== undefined && (!isPolicy || !selectMultisigWitnessSlots({
+    classIds: input.policy.members.map(m => m.classId), patterns: input.policy.patterns.map(p => p.thresholds)
+  }, input.policy.members.map((_, i) => i), true))) throw new Error('Registration expiresAt requires a qualifying multisig policy');
   const address = isPolicy ? derivePolicyAddress(input.policy, walletHash) : deriveFalconAddress(input.rawPublicKey, walletHash);
   if (isPolicy) validatePolicyMemberKeys(input.policy, input.memberKeys);
   else if (input.variant !== (input.rawPublicKey[0] === 9 ? 1 : 2)) throw new Error('Falcon variant and public key disagree');

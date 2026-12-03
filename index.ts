@@ -15,8 +15,9 @@
  * 10. Protocol              — enums, message types, raw generated bindings
  * 11. Network constants & utilities
  *
- * Every public API is available from the package root; deep `dist/*` imports
- * are not needed and not supported.
+ * Narrow ESM entries are available as `kalvora.js/wallet` and
+ * `kalvora.js/native`; the latter also exposes `UniversalFeeCalculator`.
+ * Deep `dist/*` imports are not needed and not supported.
  *
  * @packageDocumentation
  */
@@ -122,6 +123,13 @@ export {
 
 export {
   KeyPairSigner,
+  createSigningDraft,
+  importSigningDraft,
+  type SigningDraft,
+  type SigningDraftSnapshot,
+  type DraftPolicy,
+  type DraftProofTarget,
+  type DetachedTransactionProof,
   signAndFinalize,
   signWithKey,
   signCoinTXN,
@@ -137,7 +145,8 @@ export {
 } from './src/sign/index.js';
 export type { ProofLayout, SignerProofLayout } from './src/shared/fee-calculators/proof-layout.js';
 
-export { configureTransactionContext, assertTransactionContext, type TransactionContext } from './src/sign/context.js';
+export { configureTransactionContext, assertTransactionContext, supportsMultisigExpiry, type TransactionContext } from './src/sign/context.js';
+export { assertTransactionTimeBounds, assertTransactionTimeWindow, type TransactionTimeOptions, type TransactionTimestamp } from './src/shared/tx/expiry.js';
 export { deriveChainId, type ChainName } from './src/shared/network/chain-id.js';
 export type { SigningKey } from './src/sign/builder.js';
 export { assertAuthenticationBudget } from './src/sign/resources.js';
@@ -548,11 +557,8 @@ export {
 
 export { bytesToHex, hexToBytes } from './src/shared/utils/byte-utils.js';
 
-/**
- * SDK version.
- * @version 0.0.1-alpha.5
- */
-export const VERSION = '0.0.1-alpha.9' as const;
+/** SDK version. */
+export { VERSION } from './src/version.js';
 
 /** SDK description. */
 export const DESCRIPTION = 'Kalvora JavaScript SDK' as const;

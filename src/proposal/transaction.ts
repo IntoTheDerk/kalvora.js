@@ -32,6 +32,7 @@ import {
   KALVORA_NATIVE_TOKEN
 } from '../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../shared/tx/base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import type { StandardTXNOptions } from '../shared/tx/standard.js';
 import { submitStandardTransaction } from '../shared/tx/standard.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
@@ -109,13 +110,12 @@ export interface ProposalConstructionContext {
   observedAtHeight: number;
 }
 
-export interface BuildTextGovernanceProposalTXNOptions {
+export interface BuildTextGovernanceProposalTXNOptions extends TransactionTimeOptions {
   proofLayout?: StandardTXNOptions['proofLayout'];
   proposalStages?: StandardTXNOptions['proposalStages'];
   constructionContext: ProposalConstructionContext;
   grpcConfig?: GRPCConfig;
   nonce?: string | number | bigint;
-  timestamp?: Date;
   memo?: string;
   feeId?: string;
   feeAmountParts?: string;
@@ -200,7 +200,7 @@ export async function buildTextGovernanceProposalTXN(
     ...(grpcConfig.transactionContext ? { context: grpcConfig.transactionContext } : {}),
     nonce,
     ...(memo !== undefined ? { memo } : {}),
-    ...(options.timestamp !== undefined ? { timestamp: options.timestamp } : {}),
+    ...transactionTimeOptions(options),
     ...(feeId !== undefined ? { feeId } : {}),
     ...(options.feeAmountParts !== undefined
       ? { feeAmountParts: validatePositiveInteger(options.feeAmountParts, 'feeAmountParts') }
@@ -388,8 +388,8 @@ function validateText(
 ): string {
   if (
     typeof value !== 'string' ||
-    value.length === 0 ||
-    value !== value.trim() ||
+    value.trim().length === 0 ||
+    (!allowLineBreaks && value !== value.trim()) ||
     value.normalize('NFC') !== value ||
     !isWellFormedUnicode(value) ||
     /\p{Cf}|\p{Zl}|\p{Zp}/u.test(value) ||
@@ -409,7 +409,7 @@ function isWellFormedUnicode(value: string): boolean {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) return false;
+      if (index + 1 >= value.length || next < 0xdc00 || next > 0xdfff) return false;
       index += 1;
     } else if (unit >= 0xdc00 && unit <= 0xdfff) {
       return false;

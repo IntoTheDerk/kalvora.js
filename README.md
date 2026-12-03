@@ -56,12 +56,32 @@ or any signer you write.
 ## Install
 
 ```bash
-npm install kalvora.js
+npm install --save-exact kalvora.js@0.0.2-alpha.0
 ```
 
-Use Node.js 20.19 or later for the SDK toolchain. Falcon signing requires a cryptographically secure random source in the target runtime. The Solana
-bridge helpers use the optional dependencies `@solana/web3.js` and
-`@solana/spl-token`; everything else works without them.
+Use Node.js 20.19 or later for the SDK toolchain. Falcon signing requires a
+cryptographically secure random source in the target runtime. The full ESM
+root eagerly loads the Solana bridge. Its bridge dependencies are optional peers
+and are **not installed automatically**. Use `kalvora.js/native` for native
+queries and governance operations, or `kalvora.js/wallet` for keys only. Neither
+entry requires the Solana packages.
+
+Optional peers still impose package-wide version constraints when present. This
+also applies to consumers importing only `/native` or `/wallet`: existing
+`@solana/web3.js` must satisfy `^1.98.4`, and existing `@solana/spl-token` must
+satisfy `^0.4.14`. Incompatible pinned versions can cause npm `ERESOLVE` before
+any SDK code runs. This installation constraint is intentional on the alpha
+development line; consumers without Solana packages need not add them.
+
+Before using the full root ESM API or the bridge examples, install the peers:
+
+```bash
+npm install --save-exact kalvora.js@0.0.2-alpha.0 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+```
+
+Existing root ESM consumers upgrading from automatic optional dependencies must
+add these two dependencies explicitly. The CommonJS bundle still contains bridge
+code; use the narrow ESM entries to avoid loading it.
 
 ## Quick start
 
@@ -95,6 +115,27 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 The wallet-only entry point exports `FalconKey` for offline key generation and restoration, the two padded Falcon variants and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
 
 Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs/guides/hd-derivation.md). Generate and register a fresh Falcon address for the new genesis. See [wallet creation and backup](./src/wallet-creation/README.md).
+
+### Native entry: `kalvora.js/native`
+
+`kalvora.js/native` is ESM-only and exports the existing native client,
+governance proposal/vote builders, proposal submission, stage-fee arithmetic,
+serialization, address and contract validation, RPC errors, enums, and their
+types and SDK `VERSION`. For transaction construction, pass the selected network’s current finalized block-zero hash from the authenticated indexer to `pinNetwork` and use `client.grpcConfig` for the builder.
+It also exposes `UniversalFeeCalculator` for callers supplying explicit native
+fee metadata.
+
+```typescript
+import { KalvoraClient, pinNetwork, buildVoteTXN, serializeTransaction } from 'kalvora.js/native';
+import type { GRPCConfig, ProposalConstructionContext } from 'kalvora.js/native';
+```
+
+An ordinary consumer install supports this entry without Solana packages or
+`--omit=optional`. Building the full SDK from source, including its Git `prepare`
+step, installs the bridge packages as development dependencies for its build and
+tests; they are not propagated to consumers. The root exports and CommonJS
+bundle retain their bridge code. This packaging boundary does not remediate
+advisories in bridge consumers or remove code from the full CommonJS bundle.
 
 ## Querying the network
 
@@ -198,6 +239,7 @@ strings shared with wallet apps are exported as constants
 | [Getting started](./docs/guides/getting-started.md) | Wallets, connecting, sending, external signers, errors |
 | [HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
 | [Transactions](./docs/guides/transactions.md) | Every transaction type, required permissions, shared options |
+| [V47 multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared payment once, collect proofs across sessions and reconcile the signed result |
 | [Contract IDs](./docs/guides/contract-ids.md) | Checksummed Base58 ids, genesis ids, deriving an id while creating a contract |
 | [Querying](./docs/guides/querying.md) | Query clients, blocks, results, events, guardian payloads, raw access |
 | [Proposals](./src/proposal/README.md) | Text proposals and proposals that execute a coin transfer |
@@ -215,8 +257,9 @@ function carries TSDoc. Generate the API reference with `npm run docs`
 |---|---|---|
 | `kalvora.js` | The full SDK: client, queries, wallets, signing, every transaction builder, adapters, use cases, raw protobuf bindings (`proto`) | ESM, CommonJS, React Native, types |
 | `kalvora.js/wallet` | Offline Falcon keys, address selection, signing, backup and restore, plus historical Ed mnemonic and HD derivation tools | ESM, types |
+| `kalvora.js/native` | Native client and governance operations, encoding, validation and fee calculation; no optional Solana bridge import | ESM, types |
 
-Every public API is exported from one of these two entry points; deep imports
+Every public API is exported from one of these entry points; deep imports
 into `dist/` are not supported.
 
 ## Stability
