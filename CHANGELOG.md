@@ -19,6 +19,12 @@ release may change APIs; pin an exact version.
   with Solana already installed: incompatible pins can fail npm installation
   with `ERESOLVE`. This broader alpha installation constraint is intentional.
 
+## [0.0.1-alpha.7] — prerelease
+
+### Fixed
+
+- Quote Coin recipient initialization using the transferred instrument. Recipients with an existing positive KAL balance are charged the ordinary transfer fee.
+
 ## [0.0.1-alpha.6] — prerelease
 
 ### Added

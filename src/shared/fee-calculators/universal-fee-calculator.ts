@@ -188,8 +188,8 @@ export interface FeeConfig {
  */
 export interface FeeConfigHelper<T extends TransactionMessage = TransactionMessage> extends FeeConfig {
   /**
-   * Contract ID. Only required for CoinTXN transactions (for contract fee calculation).
-   * For other transaction types, this can be omitted.
+   * Instrument used for recipient initialization checks when it is not encoded in the transaction.
+   * Coin transactions always use their encoded contract ID.
    */
   contractId?: string;
   protoObject: T;
@@ -509,7 +509,8 @@ async function calculateNetworkFee(
   if (!Number.isSafeInteger(feeMultiplier) || feeMultiplier < 1) throw new Error('Invalid non-native fee multiplier');
   const stages = options.proposalStages;
   if (stages && [stages.stageLengthCount, stages.councilStepCount].some(n => !Number.isSafeInteger(n) || n < 0)) throw new Error('Invalid proposal stage count');
-  const newRows = await newBalanceCount(protoObject, options.contractId ?? '', grpcConfig, options.needsInitialization);
+  const transferredContract = isCoinTXN(protoObject) ? protoObject.contractId : options.contractId ?? '';
+  const newRows = await newBalanceCount(protoObject, transferredContract, grpcConfig, options.needsInitialization);
   const newBalanceFee = component(BigInt(newWalletFeeScaled)) * BigInt(newRows);
   const gas = gasFeeInUsd ? BigInt(calculateGasFee(gasFeeInUsd, baseFeeId, tokenInfoMap, feeMultiplier)) : 0n;
   if (!Number.isFinite(overestimatePercent) || overestimatePercent < 0) throw new Error('Invalid fee overestimate');
