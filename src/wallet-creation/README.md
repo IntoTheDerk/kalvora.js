@@ -1,32 +1,23 @@
 # Wallet Creation
 
-## Fresh-genesis wallets
+## Offline Falcon keys
 
-Use `FalconWallet` for new receiving addresses. Obtain the chain name and final block-zero hash from the operator through a trusted channel. The default wallet uses padded Falcon-512 and an explicit BLAKE3-256 address hash.
+Generate a Falcon key before creating or joining a shared wallet room. The default uses padded Falcon-512 with a BLAKE3-256 address. You can also select another supported variant and address hash.
 
 ```ts
-import { FalconWallet, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
+import { FalconKey, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
 
-const wallet = FalconWallet.generate({
+const key = FalconKey.generate({
   networkName: 'kal_proto',
-  genesisHash: trustedFinalGenesisHashHex,
   variant: FALCON_VARIANT.FALCON_1024,
   walletHash: WALLET_HASH.SHA3_512
 });
-const receivingAddress = wallet.walletAddress;
-await protectedKeyStore.save(wallet.exportBackup());
-const restored = FalconWallet.restore(await protectedKeyStore.load());
+await saveToProtectedStorage(key.exportBackup());
 ```
 
-`exportBackup()` returns an **unencrypted secret** with the variant, hash selection, chain name, genesis pin and receiving address. Store it in a protected key store. Restore derives the public key and checks the recorded address. Key generation and signing need a runtime with secure `crypto.getRandomValues`. Both variants have been exercised in Node and Microsoft Edge. Browser adapters can delegate key custody to a compatible wallet.
+The version 2 backup contains **unencrypted secret material**. Store it in the encrypted wallet profile. `FalconKey.restore(backup)` accepts both version 2 and existing version 1 `FalconWallet` backups. It derives the public key and verifies the recorded address using the selected hash. Key generation and signing require secure `crypto.getRandomValues`.
 
-Ordinary incoming payments can fund the address before registration. Submit its signed wallet registration, match the hash to a finalized receipt with an explicit successful status, and check the registered key. If registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when one key uses several hashes.
-
-## Offline Falcon keys
-
-`FalconKey.generate({ networkName: 'kal_proto' })` generates an address and signing key without a network call. Store `key.exportBackup()` in the encrypted wallet profile. `FalconKey.restore(backup)` accepts both the version 2 key backup and a version 1 Falcon wallet backup. Each returns the original address for its selected hash.
-
-Resolve the current transaction context from your operator’s authenticated indexer when building a transaction. Supply that context to the builder and signing operation. Offline room membership and wallet recovery require only the key.
+For a chain transaction, resolve the current wire context from the operator’s authenticated indexer and supply it to the builder and signer. An address can receive funds before registration. After registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when one key uses several hashes.
 
 ## Shared wallets
 
