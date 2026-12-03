@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.6] — prerelease
+
+### Added
+
+- Prepare, quote, sign and assemble a native KAL transfer from a registered shared wallet. Each signer verifies the same transaction bytes against its permanent policy slot. [Shared wallet payments](./src/coin-txn/README.md#shared-wallet-payments)
+
 ## [0.0.1-alpha.5] — prerelease
 
 ### Added

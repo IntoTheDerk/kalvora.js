@@ -35,3 +35,11 @@ Automatic quotes price each authorization and serialize a copy containing the se
 An explicit `baseFeeParts` or `contractFeeParts` sets the corresponding cap in smallest units. Supply each next nonce and a preloaded `tokenInfoMap` in the final build options for offline construction. Base fee quotes include distinct first-time asset balance rows. `needsInitialization` can override the balance lookup if the caller knows the destination state.
 
 For settlement, match the returned hash to a receipt with a present successful status in a trusted finalized block. Keep the original signed bytes when retrying submission.
+
+## Shared wallet payments
+
+Use `quoteMultisigTransfer(wallet, recipient, amountParts, config)` with the restored wallet descriptor and an RPC whose finalized block zero matches your operator's trusted pin. Supply the derived chain ID in `config.transactionContext`. The quote checks the registered policy, member keys, next shared-wallet nonce, native balance and eligible Falcon proof sizes. The payment has one native KAL input and one recipient. The shared wallet pays the full fee. Amounts and fee caps are positive integer strings in smallest units.
+
+Persist the intent, permanent member slots and class rules. Rebuild the unsigned protobuf on each device with `prepareMultisigTransfer(wallet, terms)`. Its `signingBytes` can be compared byte-for-byte with the proposed bytes. Review the source, current nonce, recipient, amount and fee with the user before calling `signMultisigTransfer(wallet, terms, signer)`. Collect detached witnesses and validate each with `verifyMultisigTransferWitness`. Once the saved policy authorizes a set, `assembleMultisigTransfer` returns its signed CoinTXN with the transaction hash in `base.hash`.
+
+Archived proposals and their witnesses remain verifiable. Before submission check the pinned chain, ledger nonce, balance and fee quote again, then call `assertMultisigTransferCurrent(terms)`. The validator accepts a signed timestamp only within its ten-minute window. Any change to the signed terms requires fresh approvals. Retain the exact assembled transaction for retries. Submission acknowledges queuing. A committed result requires the exact hash and a present successful receipt in a trusted finalized block.
