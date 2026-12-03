@@ -81,9 +81,9 @@ describe('detached native policy wallet Coin approvals', () => {
     let recipientBalance: string | Code = '1';
     let authorized = true;
     const recipients: string[] = [];
-    let genesis = network.genesisHash;
+    const block = vi.fn(() => { throw new Error('unexpected block lookup'); });
     const transport = createRouterTransport(({ service })=>service(APIService,{
-      block: () => ({ block: { blockHeader: { blockHeight: 0n, hash: Buffer.from(genesis, 'hex') } } }),
+      block,
       getSigningWallet: ({ walletAddress }) => {
         const address = bs58.encode(walletAddress);
         if(address===created.address) return registered ? { policyHash:1,identity:{ case:'policy',value:created.policy } } : {};
@@ -129,9 +129,10 @@ describe('detached native policy wallet Coin approvals', () => {
     await expect(quoteMultisigTransfer(created, terms.recipient, '11', config)).rejects.toThrow('authorized native');
     authorized = true;
     await expect(quoteMultisigTransfer(created,terms.recipient,'11',{ transport })).rejects.toThrow('trusted transaction context');
-    genesis='00'.repeat(32);
-    await expect(quoteMultisigTransfer(created,terms.recipient,'11',config)).rejects.toThrow('Validator genesis');
-    genesis=network.genesisHash;
+    const newContext = { chainId: new Uint8Array(32).fill(0x21) };
+    const updated = await quoteMultisigTransfer(created, terms.recipient, '11', { transport, transactionContext: newContext });
+    expect(updated.chainId).toEqual(newContext.chainId);
+    expect(block).not.toHaveBeenCalled();
     balance='11';await expect(quoteMultisigTransfer(created,terms.recipient,'11',config)).rejects.toThrow('Insufficient');
     registered=false;await expect(quoteMultisigTransfer(created,terms.recipient,'11',config)).rejects.toThrow('finalized policy');
   });
