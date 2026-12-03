@@ -7,7 +7,7 @@ import vectors from '../../../docs/kalvora-js-protocol-handoff-2026-11-25/tests/
 import { WalletRegistrationSchema } from '../../../proto/generated/txn_pb.js';
 import { validateBase58Address } from '../../shared/utils/validation.js';
 import {
-  decodeWalletAddress, deriveFalconAddress, FalconWallet, falconSignatureSize, FALCON_VARIANT,
+  decodeWalletAddress, deriveFalconAddress, FalconKey, FalconWallet, falconSignatureSize, FALCON_VARIANT,
   isWalletAddress, verifyFalconSignature, WALLET_HASH
 } from '../falcon.js';
 
@@ -59,6 +59,27 @@ describe('Falcon interoperability', () => {
     expect(signature).not.toEqual(second);
     expect(verifyFalconSignature(wallet.rawPublicKey, data, second)).toBe(true);
     expect(() => FalconWallet.restore({ ...backup, walletHash: WALLET_HASH.SHA3_512 })).toThrow('address');
+  });
+
+  it.each(Object.values(FALCON_VARIANT))('restores offline keys and old backups with variant %s', async variant => {
+    const key = FalconKey.generate({ networkName: 'kal_proto', variant });
+    const backup = key.exportBackup();
+    expect(backup.version).toBe(2);
+    expect(backup).not.toHaveProperty('genesisHash');
+    expect(key).not.toHaveProperty('chainId');
+    expect(JSON.stringify(key)).not.toContain(backup.secretKey);
+    const restored = FalconKey.restore(JSON.parse(JSON.stringify(backup)));
+    const data = Uint8Array.of(4, 0, 7);
+    expect(restored.walletAddress).toBe(key.walletAddress);
+    expect(verifyFalconSignature(key.rawPublicKey, data, await restored.sign(data))).toBe(true);
+    const old = FalconWallet.generate({ ...pin, variant }).exportBackup();
+    for (const genesisHash of ['11'.repeat(32), '22'.repeat(32)]) {
+      const migrated = FalconKey.restore({ ...old, genesisHash });
+      expect(migrated.walletAddress).toBe(old.walletAddress);
+      expect(migrated.exportBackup()).not.toHaveProperty('genesisHash');
+      expect(verifyFalconSignature(migrated.rawPublicKey, data, await migrated.sign(data))).toBe(true);
+    }
+    expect(() => FalconKey.restore({ ...backup, walletAddress: old.walletAddress })).toThrow('address');
   });
 
   it('preserves leading zeroes and rejects unsupported widths, padding, key headers and hash IDs', () => {

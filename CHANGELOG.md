@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.8] — prerelease
+
+### Added
+
+- Generate and restore Falcon keys offline with `FalconKey`. Version 2 backups preserve key identity across validator changes. Existing version 1 wallet backups restore into the same signing key.
+
 ## [0.0.1-alpha.7] — prerelease
 
 ### Fixed
