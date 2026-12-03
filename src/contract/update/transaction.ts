@@ -17,6 +17,7 @@ import { UniversalFeeCalculator, type FeeConfigHelper } from '../../shared/fee-c
 import { logger } from '../../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../../shared/tx/base.js';
+import { transactionTimeOptions } from '../../shared/tx/expiry.js';
 import { PROTONET_GRPC_CONFIG } from '../../shared/utils/testing-defaults/index.js';
 import { optionsForSigner, signBuiltTransaction } from '../../sign/builder.js';
 import type { GRPCConfig } from '../../types/index.js';
@@ -77,7 +78,7 @@ export async function buildContractUpdateTXN(
   if (options.memo) baseParams.memo = options.memo;
   if (options.feeId !== undefined) baseParams.feeId = options.feeId;
   if (options.feeAmountParts !== undefined) baseParams.feeAmountParts = options.feeAmountParts;
-  const base = buildStandardBaseTXN({ ...baseParams, ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }) }, 'kal_txn.ContractUpdateTXN');
+  const base = buildStandardBaseTXN({ ...baseParams, ...transactionTimeOptions(options), ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }) }, 'kal_txn.ContractUpdateTXN');
 
   const updateData: Record<string, unknown> = { base, contractId: options.contractId, contractVersion: options.contractVersion };
   if (options.name) updateData.name = options.name;

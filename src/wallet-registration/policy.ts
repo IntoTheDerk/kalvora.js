@@ -4,7 +4,22 @@ import bs58 from 'bs58';
 import { WalletHash, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
 import { decodeWalletAddress, deriveFalconAddress, hashWalletIdentity } from '../shared/crypto/falcon-address.js';
 
-import { validateClassPolicy } from './class-policy.js';
+import { selectMultisigWitnessSlots, validateClassPolicy } from './class-policy.js';
+
+/** Classify the actual witnesses. A satisfied one-member alternative takes precedence. */
+export function policyAuthorization(policy: WalletPolicy, slots: readonly number[]): 'single' | 'multisig' | undefined {
+  if (slots.some((slot, i) => !Number.isInteger(slot) || !policy.members[slot] || slot <= (slots[i - 1] ?? -1))) {
+    throw new Error('Policy slots must be distinct and strictly increasing');
+  }
+  const selected = selectMultisigWitnessSlots({
+    classIds: policy.members.map(m => m.classId), patterns: policy.patterns.map(p => p.thresholds)
+  }, slots);
+  return selected === null ? undefined : selected.length === 1 ? 'single' : 'multisig';
+}
+
+export function policyAllowsExpiry(policy: WalletPolicy, slots: readonly number[]): boolean {
+  return policyAuthorization(policy, slots) === 'multisig';
+}
 
 /** Encode the permanent, ordered membership and thresholds independently of protobuf. */
 export function encodePolicyDescriptor(policy: WalletPolicy, walletHash: WalletHash = WalletHash.BLAKE3_256): Uint8Array {

@@ -7,6 +7,10 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+### Added
+
+- V47 multisig transactions can carry a signed first-inclusion deadline. Eligible policies can export a prepared protobuf, verify detached Falcon witnesses across sessions, and assemble the payment or registration. Omitting the deadline preserves the existing wire format. See the [SDK and dev-client migration guide](docs/guides/v47-multisig-expiry.md).
+
 ## [0.0.1-alpha.9] — prerelease
 
 ### Fixed
