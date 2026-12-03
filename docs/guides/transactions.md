@@ -5,7 +5,7 @@ group: Guides
 
 # Transactions
 
-For a standard user transaction, pass the selected registered wallet's Base58 address in the builder's `publicKey` field. The SDK encodes its complete raw address in `PublicKey.wallet_address`. Configure the client with an operator-supplied endpoint, trusted operator address and the chain ID derived from its trusted final genesis hash. [Getting started](./getting-started.md)
+For a standard user transaction, pass the selected registered wallet's Base58 address in the builder's `publicKey` field. The SDK encodes its complete raw address in `PublicKey.wallet_address`. Resolve the validator origin and finalized block-zero hash from the selected network's authenticated indexer. Configure the client with that origin, the trusted operator address and the derived wire chain ID. [Getting started](./getting-started.md)
 
 | Step     | Function          | Does                                                    |
 |----------|-------------------|---------------------------------------------------------|
@@ -127,8 +127,8 @@ const registration = await buildWalletRegistration(newWallet, {
     sponsor: { address: sponsor.walletAddress, nonce: sponsorNonce, variant: sponsor.variant }
   }
 });
-const ownerSigned = await signAndFinalize(registration, newWallet);
-const sponsored = await countersignTransaction(ownerSigned, sponsor, sponsorNonce);
+const ownerSigned = await signAndFinalize(registration, newWallet, client.grpcConfig.transactionContext);
+const sponsored = await countersignTransaction(ownerSigned, sponsor, sponsorNonce, client.grpcConfig.transactionContext);
 const registered = await client.submitAndWait(sponsored, { verifyFinalizedBlock });
 if (!registered.success) throw new Error(registered.statusName);
 ```

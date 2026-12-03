@@ -3,20 +3,22 @@
 Use `createTextGovernanceProposalTXN` for a reviewed text proposal, and
 `buildGovernanceProposalTXN` for a proposal with executable actions, ballot
 options, councils, or granular rules. The following examples share a registered
-Falcon proposer and a client pinned to the deployment's final block-zero hash.
+Falcon proposer and a client configured from the selected network's authenticated indexer. [Resolve the signing context](../../docs/guides/getting-started.md)
 
 ```typescript
 import {
-  createKalvoraClient, FalconWallet, pinNetwork,
+  createKalvoraClient, FalconKey, deriveChainId,
   createTextGovernanceProposalTXN, buildGovernanceProposalTXN,
   finalizeTransactionHash, signAndFinalize, proto, KALVORA_NATIVE_TOKEN
 } from 'kalvora.js';
 import { create, toBinary } from '@bufbuild/protobuf';
 
-const wallet = FalconWallet.restore(protectedWalletBackup);
-const network = pinNetwork('protonet', 'kal_proto', trustedBlockZeroHashHex);
+const wallet = FalconKey.restore(protectedWalletBackup);
+const block = await readFinalizedBlockZeroFromIndexer();
+const chainId = deriveChainId('kal_proto', block.hash);
 const kalvora = createKalvoraClient({
-  network, grpc: { endpoint: validatorEndpoint, trustedOperatorAddress }
+  network: 'protonet',
+  grpc: { endpoint: block.validatorOrigin, trustedOperatorAddress, transactionContext: { chainId } }
 });
 
 const registration = await kalvora.query.getSigningWallet(wallet.walletAddress);
@@ -36,8 +38,7 @@ const feeContext = {
 ```
 
 The proposer must qualify under the contract's allowed proposal instruments.
-Use the full selected wallet address for transactions and the published pin for
-the intended deployment. The examples below assume staged governance.
+Use the full selected wallet address for transactions. The examples below assume staged governance.
 
 ## Text proposal
 
@@ -97,7 +98,7 @@ const vote = create(proto.txn.GovernanceVoteSchema, {
   preGovernanceStage: detail.preGovernanceStage,
   base: {
     publicKey: { governanceAuth: new TextEncoder().encode(`gov_${contractId}`) },
-    chainId: wallet.chainId,
+    chainId,
     signatureDomain: new TextEncoder().encode('KAL_USER_TXN_V1'),
     intendedType: proto.txn.TRANSACTION_TYPE.VOTE_TYPE,
     nonce: childNonce, feeId: KALVORA_NATIVE_TOKEN, feeAmount: childFeeCapParts
