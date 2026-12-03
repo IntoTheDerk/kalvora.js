@@ -556,11 +556,8 @@ export {
 
 export { bytesToHex, hexToBytes } from './src/shared/utils/byte-utils.js';
 
-/**
- * SDK version.
- * @version 0.0.1-alpha.5
- */
-export const VERSION = '0.0.1-alpha.9' as const;
+/** SDK version. */
+export const VERSION = '0.0.1-alpha.4' as const;
 
 /** SDK description. */
 export const DESCRIPTION = 'Kalvora JavaScript SDK' as const;

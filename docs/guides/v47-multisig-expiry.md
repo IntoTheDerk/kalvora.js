@@ -58,18 +58,25 @@ The previous registered-wallet migration and its deployment checklist remain ava
 
 ## Try this build in the dev-client
 
-This change is unreleased. The working package still reports `0.0.1-alpha.9`. To try the v47 code, build and pack this checkout in the SDK root. The filename below assumes that version and a sibling dev-client checkout.
+The npm version for this update is `0.0.1-alpha.4`. The earlier [GitHub release with the same version](https://github.com/IntoTheDerk/kalvora.js/releases/tag/v0.0.1-alpha.4) contains an older build. To test v47 locally, build and pack this checkout in the SDK root.
 
 ```sh
 npm run build
 npm pack
 ```
 
-From the dev-client directory, install the local archive and check the API the client actually loads. Both lines should work before starting the client. The local installation lasts until its dependencies are restored.
+From a sibling dev-client checkout, install the local archive for a temporary test.
 
 ```sh
-npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.1-alpha.9.tgz
-node -e "const sdk = require('kalvora.js'); if (typeof sdk.importSigningDraft !== 'function') throw Error('Missing v47 signing API')"
+npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.1-alpha.4.tgz
+```
+
+After npm publication, install the exact registry version in the dev-client. Check both the version and the v47 API, then run the client’s checks.
+
+```sh
+npm install --save-exact kalvora.js@0.0.1-alpha.4
+node -e "const sdk = require('kalvora.js'); if (sdk.VERSION !== '0.0.1-alpha.4' || typeof sdk.importSigningDraft !== 'function') throw Error('Expected the v47 alpha.4 build')"
+npm run check
 ```
 
 ## Reproduce the native interoperability check
@@ -96,4 +103,4 @@ ctest --test-dir /tmp/kal-sdk-native -R '^sdk-multisig-expiry-interop$' --output
 | Validator regression tests | `falcon-wallet`, `falcon-wallet-settlement`, `multisig-expiry-retention` and `required-version-policy` passed. A separate run settled and replayed the existing JS single-key registration and payment with field 19 omitted. |
 | Packaged client | A fresh npm client installed the archive and loaded the public v47 APIs through both CommonJS and ESM. |
 | Live rehearsal | Pending on a deployment with a verified v47 genesis and validator version. Register the wallet, collect and resume a payment in the dev-client, then verify the receipt, balance and nonce in a finalized block. |
-| Distribution | A local tarball can be installed using the steps above. Publishing the next alpha is a separate release step. |
+| Distribution | The maintainer can publish the verified `kalvora.js-0.0.1-alpha.4.tgz` from the merged release commit with `npm publish ./kalvora.js-0.0.1-alpha.4.tgz --access public --tag alpha`. |
