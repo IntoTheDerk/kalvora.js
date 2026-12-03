@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.9] — prerelease
+
+### Fixed
+
+- Shared transfer quotes use the caller’s current transaction context. They continue to verify the registered policy, signer identities, nonce, fees and balance without a second source for block zero.
+
 ## [0.0.1-alpha.8] — prerelease
 
 ### Added

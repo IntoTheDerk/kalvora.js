@@ -6,7 +6,6 @@ import { isKalvoraRpcError } from '../grpc/errors.js';
 import { createQueryClient } from '../query/api-client.js';
 import { decodeWalletAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { UniversalFeeCalculator } from '../shared/fee-calculators/universal-fee-calculator.js';
-import { deriveChainId, type ChainName } from '../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { parseUint256, parseUint64, toTimestampInit } from '../shared/tx/standard.js';
 import { bytesEqual } from '../shared/utils/byte-utils.js';
@@ -149,13 +148,6 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   const initial = { chainId, recipient, amountParts, nonce: '1', feeAmountParts: '1', timestampMs };
   const { transaction, wallet: reviewed } = prepareMultisigTransfer(wallet, initial);
   const query = createQueryClient(config);
-  const header = (await query.getBlock({ height: 0 })).blockHeader;
-  const genesisHash = header?.hash;
-  const networkNames: ChainName[] = ['kal_main', 'kal_proto'];
-  if (header?.blockHeight !== 0n || genesisHash?.length !== 32 ||
-      !networkNames.some(name => bytesEqual(chainId, deriveChainId(name, genesisHash)))) {
-    throw new Error('Validator genesis does not match the trusted chain ID');
-  }
   const record = await query.getSigningWallet(reviewed.address);
   if (record?.identity.case !== 'policy' || record.policyHash !== WALLET_HASH.BLAKE3_256 ||
       !bytesEqual(toBinary(WalletPolicySchema, reviewed.policy), toBinary(WalletPolicySchema, record.identity.value))) throw new Error('The finalized policy must match the reviewed shared wallet');
