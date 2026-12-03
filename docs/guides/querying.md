@@ -5,18 +5,17 @@ group: Guides
 
 # Querying the network
 
-`kalvora.query` provides typed access to `kal_api.APIService`. Obtain the
-network name and final block-zero hash from the deployment operator, and the
-operator wallet address from a trusted validator assignment. This example
+`kalvora.query` provides typed access to `kal_api.APIService`. Read the current finalized block zero from the selected network’s authenticated indexer as in [Getting started](./getting-started.md). Obtain the operator wallet address from a trusted validator assignment. This example
 uses the `kal_proto` deployment.
 
 ```typescript
 import { createKalvoraClient, pinNetwork, TRANSACTION_TYPE } from 'kalvora.js';
 
-const network = pinNetwork('protonet', 'kal_proto', trustedBlockZeroHashHex);
+const block = await readFinalizedBlockZeroFromIndexer();
+const network = pinNetwork('protonet', 'kal_proto', block.hash);
 const kalvora = createKalvoraClient({
   network,
-  grpc: { endpoint: validatorEndpoint, trustedOperatorAddress }
+  grpc: { endpoint: block.validatorOrigin, trustedOperatorAddress }
 });
 const query = kalvora.query;
 ```

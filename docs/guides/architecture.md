@@ -96,7 +96,7 @@ server's status code.
 
 ## Transaction identity and signing
 
-1. Obtain `kal_main` or `kal_proto` and its trusted final block-zero hash from the operator. `deriveChainId` computes SHA-256 over the UTF-8 bytes of `KAL_CHAIN_ID_V2|<network>|` followed by the 32 raw genesis hash bytes. Builders set this chain ID, the signature domain and the concrete transaction type before sizing or signing.
+1. For the selected network (`kal_main` or `kal_proto`), read the finalized block at height zero from the application's authenticated indexer when starting a signing operation. `deriveChainId` computes SHA-256 over the UTF-8 bytes of `KAL_CHAIN_ID_V2|<network>|` followed by the 32 raw genesis hash bytes. Builders set this chain ID, the signature domain and the concrete transaction type before sizing or signing.
 2. Select the Base58 wallet address. Ordinary external signers use the complete raw address in `PublicKey.wallet_address`. Registration carries the raw Falcon key or policy descriptor. A wallet registered in block H can spend in H+1. Each address has its own committed nonce and balances.
 3. Resolve the next nonce and calculate an authorized fee cap. Automatic quotes size the completed protobuf, including address widths, the selected padded Falcon proofs or policy witnesses, sponsor fields when applicable and the final hash. Coin uses its authorization slots for nonces.
 4. Sign the canonical protobuf. `getTransactionSigningBytes` prepares the owner preimage with signatures, witnesses, hash and fee payer cleared. A single-key owner uses `base.signature`; a policy uses `wallet_address` and witnesses in ascending permanent slot order. `signCoinTXN` signs each Coin authorization slot over the same preimage. A policy slot has an empty signature entry with witnesses on its key.
@@ -111,7 +111,7 @@ For offline standard envelopes, supply the trusted chain context, exact next non
 
 ## Protocol definitions
 
-This migration targets validator build **200030**, attestation protocol **33**, with Wasm preparation gas enabled. The public `txn.proto`, `validator.proto` and `kal_api.proto` in the November 25 handoff match `w-tw/kal-network` commit `daa5938f94c0f24c155269944b0dd02a7b3ae4e6`. The format-2 genesis schema, launch profile and chain-ID changes come from the validator working tree represented by the handoff. The operator supplies the actual deployment profile and genesis pin. [Protocol handoff](../kalvora-js-protocol-handoff-2026-11-25/documents/howto/kalvora_js_protocol_handoff.md)
+This migration targets validator build **200030**, attestation protocol **33**, with Wasm preparation gas enabled. The public `txn.proto`, `validator.proto` and `kal_api.proto` in the November 25 handoff match `w-tw/kal-network` commit `daa5938f94c0f24c155269944b0dd02a7b3ae4e6`. The format-2 genesis schema, launch profile and chain-ID changes come from the validator working tree represented by the handoff. [Protocol handoff](../kalvora-js-protocol-handoff-2026-11-25/documents/howto/kalvora_js_protocol_handoff.md)
 
 The SDK tracks those three public schemas under `proto/`. The guardian service owns `guardian.proto` separately. The existing Buf build generates all four public TypeScript modules. The handoff's storage, launch and worker IPC schemas serve validator and operator tooling.
 

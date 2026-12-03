@@ -9,7 +9,7 @@ Input and output amounts use whole-token decimal strings. Each input has indepen
 ```typescript
 import { createCoinTXN, KALVORA_NATIVE_TOKEN, submitTransaction } from 'kalvora.js';
 
-const transactionContext = { chainId: owner.chainId };
+const transactionContext = client.grpcConfig.transactionContext; // resolved from the authenticated indexer for this operation
 const coin = await createCoinTXN(
   [
     { signer: owner, amount: '3', feePercent: '0', contractFeePercent: '100' },
@@ -38,8 +38,8 @@ For settlement, match the returned hash to a receipt with a present successful s
 
 ## Shared wallet payments
 
-Use `quoteMultisigTransfer(wallet, recipient, amountParts, config)` with the restored wallet descriptor and an RPC whose finalized block zero matches your operator's trusted pin. Supply the derived chain ID in `config.transactionContext`. The quote checks the registered policy, member keys, next shared-wallet nonce, native balance and eligible Falcon proof sizes. The payment has one native KAL input and one recipient. The shared wallet pays the full fee. Amounts and fee caps are positive integer strings in smallest units.
+Use `quoteMultisigTransfer(wallet, recipient, amountParts, config)` with the restored wallet descriptor and the current validator RPC origin supplied by the authenticated indexer. Derive the wire chain ID from the network name and the indexer's finalized block-zero hash and pass it in `config.transactionContext`. The quote checks the registered policy, member keys, next shared-wallet nonce, native balance and eligible Falcon proof sizes. The payment has one native KAL input and one recipient. The shared wallet pays the full fee. Amounts and fee caps are positive integer strings in smallest units.
 
 Persist the intent, permanent member slots and class rules. Rebuild the unsigned protobuf on each device with `prepareMultisigTransfer(wallet, terms)`. Its `signingBytes` can be compared byte-for-byte with the proposed bytes. Review the source, current nonce, recipient, amount and fee with the user before calling `signMultisigTransfer(wallet, terms, signer)`. Collect detached witnesses and validate each with `verifyMultisigTransferWitness`. Once the saved policy authorizes a set, `assembleMultisigTransfer` returns its signed CoinTXN with the transaction hash in `base.hash`.
 
-Archived proposals and their witnesses remain verifiable. Before submission check the pinned chain, ledger nonce, balance and fee quote again, then call `assertMultisigTransferCurrent(terms)`. The validator accepts a signed timestamp only within its ten-minute window. Any change to the signed terms requires fresh approvals. Retain the exact assembled transaction for retries. Submission acknowledges queuing. A committed result requires the exact hash and a present successful receipt in a trusted finalized block.
+Verify archived proposals and witnesses using the chain ID in their original signed or unsigned bytes. Before approving or submitting, require that ID to match the current indexer-derived chain ID. Recheck the ledger nonce, balance and fee quote, then call `assertMultisigTransferCurrent(terms)`. The validator accepts a signed timestamp only within its ten-minute window. Any change to the signed terms requires fresh approvals. Retain the exact assembled transaction for retries. Submission acknowledges queuing. A committed result requires the exact hash and a present successful receipt in a trusted finalized block.

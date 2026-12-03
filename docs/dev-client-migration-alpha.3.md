@@ -1,5 +1,7 @@
 # Migrating dev-client to kalvora.js 0.0.1-alpha.3
 
+This is a historical account of the November migration and its deployment-specific rehearsal. For current SDK setup, resolve the signing context from the selected network’s authenticated indexer. [Getting started](./guides/getting-started.md)
+
 The first milestone is a user who can generate or restore a Falcon wallet, register its selected address, and see their first payment confirmed on the intended Kalvora network. Installing alpha.3 already gives the Electron client the new SDK exports. The client still builds and signs many Kalvora transactions itself, so a successful install covers only part of that milestone.
 
 This guide compares the published `0.0.1-alpha.2` release with the alpha.3 source at `2a47020` and the Electron dev-client at `371221a`. Client paths below are relative to the dev-client repository. The separate Zera network uses its own SDK and protobufs. [SDK source comparison](https://github.com/IntoTheDerk/kalvora.js/compare/v0.0.1-alpha.2...2a47020439e6fae1c407897b4da3279f7f7366a5) · [Dev-client snapshot](https://github.com/w-tw/dev-client/tree/371221ae2d64c7e401fa7c939048e7225c000e0c) · [SDK verification and handoff](protocol-migration-overview-2026-11-25.md)
