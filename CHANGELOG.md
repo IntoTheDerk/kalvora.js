@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is `0.0.x`, any
 release may change APIs; pin an exact version.
 
+## [Unreleased]
+
+### Added
+
+- Create and recover multiple Falcon accounts from one BIP-39 phrase with
+  `FalconKey.fromMnemonic` or a 64-byte seed with `FalconKey.fromSeed`.
+  The v1 profile defines separate keys for each network, Falcon variant and
+  account index. [Recovery specification and public vectors](docs/guides/falcon-hd.md)
+
 ## [0.0.2-alpha.0] — prerelease
 
 ### Added

@@ -4,6 +4,8 @@
 
 Generate a Falcon key before creating or joining a shared wallet room. The default uses padded Falcon-512 with a BLAKE3-256 address. You can also select another supported variant and address hash.
 
+For mnemonic recovery, use `FalconKey.fromMnemonic` with an English BIP-39 phrase, or `FalconKey.fromSeed` with its 64-byte seed. Save the account index, network, variant and address hash alongside the expected address. [Falcon HD v1 specification and recovery example](../../docs/guides/falcon-hd.md)
+
 ```ts
 import { FalconKey, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
 
