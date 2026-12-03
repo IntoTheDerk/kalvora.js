@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { create, toBinary } from '@bufbuild/protobuf';
-import { createRouterTransport } from '@connectrpc/connect';
+import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect';
 import bs58 from 'bs58';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -78,7 +78,8 @@ describe('detached native policy wallet Coin approvals', () => {
     const members = new Map([a,b].map(key=>[key.walletAddress,key]));
     const token = create(TokenFeeInfoSchema,{ contractId:KALVORA_NATIVE_TOKEN,authorized:true,denomination:'1000000000',rate:'1000000000000000000' });
     let registered = true, balance = '10000000000000';
-    let recipientBalance = '1', authorized = true;
+    let recipientBalance: string | Code = '1';
+    let authorized = true;
     const recipients: string[] = [];
     let genesis = network.genesisHash;
     const transport = createRouterTransport(({ service })=>service(APIService,{
@@ -102,8 +103,10 @@ describe('detached native policy wallet Coin approvals', () => {
         const address = bs58.encode(request.walletAddress);
         expect(request.contractId).toBe(KALVORA_NATIVE_TOKEN);
         expect(request.encoded).toBe(false);
-        if (address !== created.address) recipients.push(address);
-        return { balance: address === created.address ? balance : recipientBalance, denomination: token.denomination, rate: token.rate };
+        if (address === created.address) return { balance, denomination: token.denomination, rate: token.rate };
+        recipients.push(address);
+        if (typeof recipientBalance !== 'string') throw new ConnectError('balance lookup failed', recipientBalance);
+        return { balance: recipientBalance, denomination: token.denomination, rate: token.rate };
       }
     }));
     const config = { transport,transactionContext:{ chainId:a.chainId } };
@@ -112,10 +115,16 @@ describe('detached native policy wallet Coin approvals', () => {
     expect(BigInt(got.feeAmountParts)).toBeGreaterThan(0n);
     expect(recipients).toEqual([terms.recipient]);
     recipientBalance = '0';
+    const existingEmpty = await quoteMultisigTransfer(created, terms.recipient, '11', config, got.timestampMs);
+    expect(existingEmpty.feeAmountParts).toBe(got.feeAmountParts);
+    recipientBalance = Code.NotFound;
     const firstReceipt = await quoteMultisigTransfer(created, terms.recipient, '11', config, got.timestampMs);
-    expect(recipients).toEqual([terms.recipient, terms.recipient]);
+    expect(recipients).toEqual(Array(3).fill(terms.recipient));
     // The scheduled 100-part initialization fee receives the same 5% buffer as the base fee.
     expect(BigInt(firstReceipt.feeAmountParts)).toBe(BigInt(got.feeAmountParts) + 105n);
+    recipientBalance = Code.Unavailable;
+    await expect(quoteMultisigTransfer(created, terms.recipient, '11', config)).rejects.toThrow('balance lookup failed');
+    recipientBalance = '0';
     authorized = false;
     await expect(quoteMultisigTransfer(created, terms.recipient, '11', config)).rejects.toThrow('authorized native');
     authorized = true;

@@ -11,7 +11,7 @@ release may change APIs; pin an exact version.
 
 ### Fixed
 
-- Quote Coin recipient initialization using the transferred instrument. Recipients with an existing positive KAL balance are charged the ordinary transfer fee.
+- Quote Coin recipient initialization using the transferred instrument. Shared payments charge the initialization fee only when the validator reports a missing recipient balance row. Existing rows, including zero balances, receive the ordinary fee.
 
 ## [0.0.1-alpha.6] — prerelease
 
