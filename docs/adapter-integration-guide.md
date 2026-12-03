@@ -4,7 +4,7 @@ Connect your site to Kalvora wallets with a few lines of code using `kalvora.js`
 
 ## Fresh-genesis accounts
 
-Pin the operator's chain name and final block-zero hash in your application configuration. Pass the derived, raw 32-byte wire ID to the adapter. A compatible Falcon wallet returns both the complete public key encoded in Bitcoin Base58 and its independently selected Base58 address. The SDK checks the address against the supported hashes of that key and uses the selected address for signing and fee quotes.
+Read the network’s current finalized block zero from the authenticated indexer when starting a signing operation. Pass the derived 32-byte wire ID to the adapter. A compatible Falcon wallet returns both the complete public key encoded in Bitcoin Base58 and its independently selected Base58 address. The SDK checks the address against the supported hashes of that key and uses the selected address for signing and fee quotes.
 
 An injected provider may return `{ accounts: [{ publicKey, address }] }` or parallel `accounts` and `addresses` arrays. On a deep-link connect callback return the public key in `zera_result` and the selected address in `zera_address`, with the correlated request ID. The sign request includes `walletAddress`. Return the padded detached signature in standard Base64. The receiving dApp verifies it against the pending bytes and the registered key. The WalletConnect signer takes the approved session chain string separately from the trusted wire ID and selected wallet address.
 
@@ -33,7 +33,7 @@ import {
 
 const grpcConfig = PROTONET_GRPC_CONFIG;
 const proposalHash = "00".repeat(32);
-const chainId = deriveChainId("kal_proto", trustedFinalGenesisHashHex);
+const chainId = deriveChainId("kal_proto", (await readFinalizedBlockZeroFromIndexer()).hash);
 configureTransactionContext({ chainId });
 
 // 1. Connect
@@ -321,7 +321,7 @@ const session = await approval();
 
 const signer = new WalletConnectSigner(signClient, session, walletPublicKey, sessionChainId, {
   walletAddress: selectedAddress,
-  chainId // derive from the trusted genesis pin as in the quickstart
+  chainId // derive from the current indexer response as in the quickstart
 });
 const signed = await signAndFinalize(unsignedTxn, signer);
 ```

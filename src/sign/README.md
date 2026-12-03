@@ -1,6 +1,6 @@
 # Transaction signing
 
-Ordinary user transactions bind their concrete protobuf type, the `KAL_USER_TXN_V1` domain and a trusted 32-byte chain ID before fee sizing. Derive the ID with `deriveChainId(networkName, finalGenesisHash)`. Use a pinned client configuration for independent networks, or set one application-wide pin with `configureTransactionContext({ chainId })`.
+Ordinary user transactions bind their concrete protobuf type, the `KAL_USER_TXN_V1` domain and a trusted 32-byte chain ID before fee sizing. Derive the ID with `deriveChainId(networkName, finalGenesisHash)`. Wallet applications can resolve the current hash from their authenticated indexer and supply the transaction context for each signing operation.
 
 ## Owner and policy proofs
 
