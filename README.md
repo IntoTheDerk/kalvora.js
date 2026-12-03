@@ -112,7 +112,7 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 
 ### Fresh-genesis wallets
 
-The wallet-only entry point exports `FalconWallet`, the two padded Falcon variants and all eleven hash choices. `FalconWallet.restore(backup)` restores the key with its selected address and network pin. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
+The wallet-only entry point exports `FalconKey` for offline key generation and restoration, the two padded Falcon variants and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
 
 Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs/guides/hd-derivation.md). Generate and register a fresh Falcon address for the new genesis. See [wallet creation and backup](./src/wallet-creation/README.md).
 
@@ -121,8 +121,7 @@ Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs
 `kalvora.js/native` is ESM-only and exports the existing native client,
 governance proposal/vote builders, proposal submission, stage-fee arithmetic,
 serialization, address and contract validation, RPC errors, enums, and their
-types and SDK `VERSION`. For transaction construction, pin the client to the
-final genesis hash with `pinNetwork` and pass `client.grpcConfig` to the builder.
+types and SDK `VERSION`. For transaction construction, pass the selected network’s current finalized block-zero hash from the authenticated indexer to `pinNetwork` and use `client.grpcConfig` for the builder.
 It also exposes `UniversalFeeCalculator` for callers supplying explicit native
 fee metadata.
 

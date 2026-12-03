@@ -9,38 +9,37 @@ Install the SDK with `npm install kalvora.js`. Local Falcon signing has been tes
 
 ## Create a receiving address
 
-Obtain the network name (`kal_main` or `kal_proto`), final block-zero hash, assigned operator wallet address and HTTPS gRPC-Web endpoint from your operator over a trusted channel. The client uses the operator address to verify signed responses, including contract lookups during minting. The following snippets use the same wallet and client throughout. Supply your own protected key store and a finality verifier for that chain.
+Select the network name (`kal_main` or `kal_proto`) and generate a Falcon key offline. Supply your application's protected key store.
 
 ```typescript
-import { FalconWallet, KalvoraClient } from 'kalvora.js';
+import { FalconKey } from 'kalvora.js';
 
-const wallet = FalconWallet.generate({
-  networkName: 'kal_proto',
-  genesisHash: trustedFinalGenesisHashHex
-});
+const wallet = FalconKey.generate({ networkName: 'kal_proto' });
 await protectedKeyStore.save(wallet.exportBackup());
-const client = new KalvoraClient({
-  grpc: {
-    endpoint: operatorGrpcWebEndpoint,
-    trustedOperatorAddress,
-    transactionContext: { chainId: wallet.chainId }
-  }
-});
 console.log(wallet.walletAddress); // share this Base58 receiving address
 ```
 
-The default is Falcon-512 with BLAKE3-256. Store the **unencrypted** backup in protected storage. Use `FalconWallet.restore(savedBackup)` to reopen it. Each hash choice for a key produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Falcon wallet for fresh-genesis deposits.
+The default is Falcon-512 with BLAKE3-256. Store the **unencrypted** backup in protected storage. Use `FalconKey.restore(savedBackup)` to reopen it. Each hash choice for a key produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Falcon wallet for fresh-genesis deposits.
 
 ## Fund and register
 
 An ordinary payment can fund the receiving address before registration. For this self-funded example, deposit enough native KALV to cover registration and payment fees. A separate, already registered single-key wallet can also sponsor registration. The raw nonce RPC returns the committed nonce. The SDK's `getNextNonce` adds one.
 
+Implement `readFinalizedBlockZeroFromIndexer` using the configured authenticated indexer for the selected network. On Stablenet, request `GET /v1/blocks?request=details&blockHeight=0` and require `height: 0`, `finality: "finalized"`, a 32-byte hex hash and a public HTTPS validator origin. Use that origin for validator RPCs and keep indexer credentials on the indexer origin. Obtain `trustedOperatorAddress` from the trusted validator assignment for signed contract lookups. Refresh the signing context for each new operation.
+
 ```typescript
-import { buildWalletRegistration, signAndFinalize } from 'kalvora.js';
+import { KalvoraClient, buildWalletRegistration, deriveChainId, signAndFinalize } from 'kalvora.js';
+
+const block = await readFinalizedBlockZeroFromIndexer();
+const transactionContext = { chainId: deriveChainId('kal_proto', block.hash) };
+const client = new KalvoraClient({
+  network: 'protonet',
+  grpc: { endpoint: block.validatorOrigin, trustedOperatorAddress, transactionContext }
+});
 
 if (!await client.query.getSigningWallet(wallet.walletAddress)) {
   const txn = await buildWalletRegistration(wallet, { grpcConfig: client.grpcConfig });
-  const signed = await signAndFinalize(txn, wallet);
+  const signed = await signAndFinalize(txn, wallet, transactionContext);
   const registration = await client.submitAndWait(signed, { verifyFinalizedBlock });
   if (!registration.success) throw new Error(registration.statusName);
 }
@@ -57,7 +56,7 @@ if (!key || key.variant !== wallet.variant || key.rawPublicKey.length !== expect
 
 ## Make the first payment
 
-A registration finalized in block H enables spending in H+1. The first transaction after a nonce-1 registration normally uses nonce 2. The example fetches the committed nonce and fee inputs through the pinned client configuration.
+A registration finalized in block H enables spending in H+1. The first transaction after a nonce-1 registration normally uses nonce 2. The example fetches the committed nonce and fee inputs through the client for the current indexer-resolved context.
 
 ```typescript
 import { createCoinTXN, KALVORA_NATIVE_TOKEN, partsToWhole } from 'kalvora.js';
@@ -93,7 +92,7 @@ const unsigned = await buildMintTXN(
   { contractId, amount: 1_000_000n, recipientAddress, publicKey: adapter.address! },
   { grpcConfig: client.grpcConfig }
 );
-const mint = await finalizeMint(unsigned, adapter.signer!);
+const mint = await finalizeMint(unsigned, adapter.signer!, client.grpcConfig.transactionContext);
 ```
 
 The signing wallet must hold the contract's mint permission. A provider's public key can have more than one registered address. [Wallet adapter integration](../adapter-integration-guide.md)
