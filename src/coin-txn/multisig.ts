@@ -2,6 +2,7 @@ import { create, toBinary } from '@bufbuild/protobuf';
 
 import { CoinTXNSchema, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
 import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
+import { isKalvoraRpcError } from '../grpc/errors.js';
 import { createQueryClient } from '../query/api-client.js';
 import { decodeWalletAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { UniversalFeeCalculator } from '../shared/fee-calculators/universal-fee-calculator.js';
@@ -182,7 +183,15 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   const tokens = await query.raw.getTokenFeeInfo({ contractIds: [KALVORA_NATIVE_TOKEN] });
   const token = tokens.tokens.find(entry => entry.contractId === KALVORA_NATIVE_TOKEN);
   if (!token?.authorized || BigInt(token.rate) <= 0n || BigInt(token.denomination) <= 0n) throw new Error('Missing authorized native fee instrument');
-  const quoted = await UniversalFeeCalculator.calculateFee({ grpcConfig: config, protoObject: transaction,
+  // The validator charges for a missing balance row. An existing row with zero parts is already initialized.
+  let needsInitialization = false;
+  try {
+    await query.getBalance(recipient, KALVORA_NATIVE_TOKEN);
+  } catch (error) {
+    if (!isKalvoraRpcError(error) || !error.isNotFound) throw error;
+    needsInitialization = true;
+  }
+  const quoted = await UniversalFeeCalculator.calculateFee({ grpcConfig: config, protoObject: transaction, needsInitialization,
     tokenInfoMap: new Map([[token.contractId, token]]), proofLayout: { coin: [layout] } });
   if (quoted.contractFeeAmount !== undefined || quoted.contractFeeId !== undefined) {
     throw new Error('Separate contract fees are unsupported for this native transfer');
