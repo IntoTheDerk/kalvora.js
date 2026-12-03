@@ -22,6 +22,12 @@ const restored = FalconWallet.restore(await protectedKeyStore.load());
 
 Ordinary incoming payments can fund the address before registration. Submit its signed wallet registration, match the hash to a finalized receipt with an explicit successful status, and check the registered key. If registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when one key uses several hashes.
 
+## Offline Falcon keys
+
+`FalconKey.generate({ networkName: 'kal_proto' })` generates an address and signing key without a network call. Store `key.exportBackup()` in the encrypted wallet profile. `FalconKey.restore(backup)` accepts both the version 2 key backup and a version 1 Falcon wallet backup. Each returns the original address for its selected hash.
+
+Resolve the current transaction context from your operator’s authenticated indexer when building a transaction. Supply that context to the builder and signing operation. Offline room membership and wallet recovery require only the key.
+
 ## Shared wallets
 
 Exchange Base58 Falcon public keys. Each member uses their default BLAKE3-256 address and registers that single-key wallet before the group submits its shared policy. Creation sorts keys by raw member address with each key’s class assignment attached. A numeric threshold selects a single class and retains the original M-of-N address format.
