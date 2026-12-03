@@ -50,11 +50,13 @@ does this when you pass `vanityNonce` and omit `contractId`. If you pass
 both, the derived id must match `contractId`.
 
 ```typescript
-import { buildContractTXN, CONTRACT_TYPE, FalconWallet, proto, signAndFinalize } from 'kalvora.js';
+import { buildContractTXN, CONTRACT_TYPE, FalconKey, deriveChainId, proto, signAndFinalize } from 'kalvora.js';
 import { create } from '@bufbuild/protobuf';
 
 // Restore the registered signer from your protected key store.
-const owner = FalconWallet.restore(await protectedKeyStore.load());
+const owner = FalconKey.restore(await protectedKeyStore.load());
+const block = await readFinalizedBlockZeroFromIndexer(); // See Getting started.
+const transactionContext = { chainId: deriveChainId('kal_proto', block.hash) };
 
 const unsigned = await buildContractTXN({
   contractVersion: 1000000n,
@@ -65,9 +67,9 @@ const unsigned = await buildContractTXN({
   publicKeyBase58Identifier: owner.walletAddress,
   maxSupply: '1000000000000',
   coinDenomination: create(proto.txn.CoinDenominationSchema, { denominationName: 'parts', amount: '1000000000' }),
-  grpcConfig: { endpoint: operatorGrpcWebEndpoint, trustedOperatorAddress, transactionContext: { chainId: owner.chainId } }
+  grpcConfig: { endpoint: block.validatorOrigin, trustedOperatorAddress, transactionContext }
 });
-const signed = await signAndFinalize(unsigned, owner);
+const signed = await signAndFinalize(unsigned, owner, transactionContext);
 signed.contractId;              // the derived Base58 ID
 ```
 
