@@ -24,7 +24,7 @@ Ordinary incoming payments can fund the address before registration. Submit its 
 
 ## Shared wallets
 
-Exchange Base58 Falcon public keys. Each member uses their default BLAKE3-256 address and registers that single-key wallet before the group submits its shared policy. The room helpers use one class, a single M-of-N threshold, and a BLAKE3-256 policy address. Participants can recover the wallet from just the ordered member addresses, the threshold and the expected address. Keep the network identity alongside this public backup. Signers retain their own Falcon backups separately.
+Exchange Base58 Falcon public keys. Each member uses their default BLAKE3-256 address and registers that single-key wallet before the group submits its shared policy. Creation sorts keys by raw member address with each key’s class assignment attached. A numeric threshold selects a single class and retains the original M-of-N address format.
 
 ```ts
 import {
@@ -43,6 +43,27 @@ const witness = await signMultisigRegistration(publicKeys, threshold, terms, loc
 // After collecting enough witnesses over those same terms:
 const signed = await assembleMultisigRegistration(publicKeys, threshold, terms, witnesses);
 ```
+
+For class rules, pass a `MultisigClassPolicy` wherever the examples pass `threshold`. For example, a treasury with two finance signers and one director can choose either both finance signers or one finance signer plus the director.
+
+```ts
+const classes = {
+  classIds: [1, 1, 2], // In the same order as publicKeys at creation.
+  patterns: [
+    [{ classId: 1, required: 2 }],
+    [{ classId: 1, required: 1 }, { classId: 2, required: 1 }],
+  ],
+};
+const treasury = createMultisigWallet(publicKeys, classes);
+const slotRules = {
+  classIds: treasury.policy.members.map(member => member.classId),
+  patterns: treasury.policy.patterns.map(pattern => pattern.thresholds),
+};
+const recovered = importMultisigWallet(treasury.memberAddresses, slotRules, treasury.address);
+const slots = selectMultisigWitnessSlots(slotRules, availableSlots);
+```
+
+Keep permanent slot, pattern and threshold order in the public backup and import. The shared address commits to each order. The returned numeric `threshold` gives the minimum total signatures in any pattern. Use `selectMultisigWitnessSlots` to determine whether the available slots satisfy a complete rule. `multisigFeeProofSlots` accepts one Falcon variant per permanent slot and returns a layout that covers the largest eligible signature bytes and verification count for a fee quote.
 
 The shared address pays its initial registration in native KAL with nonce 1. All signers use the same millisecond timestamp within the validator's ten-minute window and independently configure their trusted chain ID. The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
 

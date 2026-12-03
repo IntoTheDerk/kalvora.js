@@ -4,12 +4,13 @@ import bs58 from 'bs58';
 import { WalletHash, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
 import { decodeWalletAddress, deriveFalconAddress, hashWalletIdentity } from '../shared/crypto/falcon-address.js';
 
+import { validateClassPolicy } from './class-policy.js';
+
 /** Encode the permanent, ordered membership and thresholds independently of protobuf. */
 export function encodePolicyDescriptor(policy: WalletPolicy, walletHash: WalletHash = WalletHash.BLAKE3_256): Uint8Array {
   if (walletHash < 1 || walletHash > 11 || !Number.isInteger(walletHash)) throw new Error('Unknown wallet hash');
-  if (!policy.members.length || policy.members.length > 64 || !policy.patterns.length || policy.patterns.length > 64) {
-    throw new Error('A policy requires 1 to 64 members and 1 to 64 patterns');
-  }
+  if (policy.members.length > 64 || policy.patterns.length > 64) throw new Error('A policy requires 1 to 64 members and 1 to 64 patterns');
+  validateClassPolicy({ classIds: policy.members.map(m => m.classId), patterns: policy.patterns.map(p => p.thresholds) });
   const limit = 128 * 1024;
   const size = toBinary(WalletPolicySchema, policy).length;
   if (size > limit) throw new Error('Policy exceeds 128 KiB');
@@ -22,27 +23,20 @@ export function encodePolicyDescriptor(policy: WalletPolicy, walletHash: WalletH
   u32(1);
   u32(walletHash);
   u32(policy.members.length);
-  const counts = new Map<number, number>();
   const addresses = new Set<string>();
   for (const { classId, walletAddress } of policy.members) {
     const address = bs58.encode(walletAddress);
     decodeWalletAddress(address);
     if (addresses.has(address)) throw new Error('Duplicate policy member address');
     addresses.add(address);
-    counts.set(classId, (counts.get(classId) ?? 0) + 1);
     u32(classId);
     u32(walletAddress.length);
     bytes.push(...walletAddress);
   }
   u32(policy.patterns.length);
   for (const { thresholds } of policy.patterns) {
-    if (thresholds.length > 64 || !thresholds.some(t => t.required > 0)) throw new Error('Invalid policy threshold count');
     u32(thresholds.length);
-    const seen = new Set<number>();
     for (const { classId, required } of thresholds) {
-      const members = counts.get(classId);
-      if (seen.has(classId) || members === undefined || required > members) throw new Error('Unsatisfiable or repeated class threshold');
-      seen.add(classId);
       u32(classId);
       u32(required);
     }
