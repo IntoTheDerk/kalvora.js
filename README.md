@@ -85,19 +85,21 @@ code; use the narrow ESM entries to avoid loading it.
 
 ## Quick start
 
-Obtain the network name, final block-zero hash and endpoints from the operator. Generate a Falcon wallet, protect its backup, and prefund its receiving address with enough native KALV to register.
+Generate a Falcon key offline and protect its backup. For registration, obtain the current finalized block zero from your authenticated indexer and build the transaction with that context.
 
 ```typescript
-import { FalconWallet, KalvoraClient, pinNetwork, buildWalletRegistration, signAndFinalize } from 'kalvora.js';
+import { FalconKey, KalvoraClient, deriveChainId, buildWalletRegistration, signAndFinalize } from 'kalvora.js';
 
-const network = pinNetwork('protonet', 'kal_proto', trustedFinalGenesisHash);
-const wallet = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: trustedFinalGenesisHash });
+const wallet = FalconKey.generate({ networkName: 'kal_proto' });
 await saveToProtectedStorage(wallet.exportBackup());
 console.log(wallet.walletAddress); // Receiving address for prefunding
 
-const client = new KalvoraClient({ network, grpc: { endpoint: trustedEndpoint, trustedOperatorAddress } });
+// Supply your application's authenticated indexer transport.
+const block = await readFinalizedBlockZeroFromIndexer();
+const transactionContext = { chainId: deriveChainId('kal_proto', block.hash) };
+const client = new KalvoraClient({ network: 'protonet', grpc: { endpoint: trustedEndpoint, trustedOperatorAddress, transactionContext } });
 const registration = await buildWalletRegistration(wallet, { grpcConfig: client.grpcConfig });
-await signAndFinalize(registration, wallet);
+await signAndFinalize(registration, wallet, transactionContext);
 const receipt = await client.submitAndWait(registration, { verifyFinalizedBlock });
 if (!receipt.success) throw new Error(receipt.statusName);
 ```
