@@ -15,7 +15,7 @@ import { fileURLToPath, URL } from 'node:url';
 
 const PROTO_DIR = fileURLToPath(new URL('.', import.meta.url));
 const GENERATED_DIR = join(PROTO_DIR, 'generated');
-const EXPECTED_OUTPUTS = ['txn_pb.js', 'kal_api_pb.js', 'validator_pb.js', 'guardian_pb.js'];
+const EXPECTED_OUTPUTS = ['txn_pb.js', 'kal_api_pb.js', 'validator_pb.js', 'guardian_pb.js', 'compat/proposal_detail_pb.js'];
 
 rmSync(GENERATED_DIR, { recursive: true, force: true });
 mkdirSync(GENERATED_DIR, { recursive: true });

@@ -32,6 +32,11 @@
 import { create, fromBinary } from '@bufbuild/protobuf';
 import type { Client } from '@connectrpc/connect';
 
+import {
+  ProposalDetailRequestSchema,
+  ProposalDetailService,
+  type ProposalDetailResponse
+} from '../../proto/generated/compat/proposal_detail_pb.js';
 import { TimestampSchema } from '../../proto/generated/google/protobuf/timestamp_pb.js';
 import {
   APIService,
@@ -73,8 +78,8 @@ import {
 } from '../../proto/generated/validator_pb.js';
 import { createClient } from '../grpc/client-factory.js';
 import { getPublicKeyBytes } from '../shared/crypto/address-utils.js';
-import { parseAddress, parseUint64, requireContractId, toTimestampInit } from '../shared/tx/standard.js';
-import { bytesToHex } from '../shared/utils/byte-utils.js';
+import { parseAddress, parseHash32, parseUint64, requireContractId, toTimestampInit } from '../shared/tx/standard.js';
+import { bytesEqual, bytesToHex } from '../shared/utils/byte-utils.js';
 import type { GRPCConfig } from '../types/index.js';
 
 import {
@@ -193,6 +198,16 @@ export interface ProposalLedgerView {
   statuses: ProposalStatusView[];
   /** Raw response. */
   raw: ProposalLedgerResponse;
+}
+
+/** Pagination within the active proposal's immutable voter whitelist. */
+export interface ProposalDetailOptions {
+  /** Index of the first voter on the page. Defaults to zero. */
+  voterOffset?: number;
+  /** Maximum voters to return (up to 1000). Zero selects the validator default of 100. */
+  pageSize?: number;
+  /** Previous page's 32-byte digest, as bytes or hex. A changed proposal aborts the read. */
+  expectedStateDigest?: string | Uint8Array;
 }
 
 /** One structured entry of `ProposalLedgerResponse.proposal_statuses`. */
@@ -321,6 +336,12 @@ function isNotFound(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 5;
 }
 
+function proposalDetailHash(value: string | Uint8Array, field: string): Uint8Array {
+  if (!(value instanceof Uint8Array)) return parseHash32(value, field);
+  if (value.length !== 32) throw new Error(`${field} must have 32 bytes`);
+  return new Uint8Array(value);
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -343,6 +364,16 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // CLIENT
 // ============================================================================
 
+// Bind the compatibility RPC to the existing API transport and service path.
+const proposalDetailMethod = { ...ProposalDetailService.method.proposalDetail, parent: APIService };
+const apiServiceWithProposalDetail: typeof APIService & {
+  method: { proposalDetail: typeof ProposalDetailService.method.proposalDetail };
+} = {
+  ...APIService,
+  methods: [...APIService.methods, proposalDetailMethod],
+  method: { ...APIService.method, proposalDetail: proposalDetailMethod }
+};
+
 /**
  * Typed client for `kal_api.APIService`.
  *
@@ -354,13 +385,13 @@ export class KalvoraQueryClient {
    * Raw generated ConnectRPC client for direct protobuf access.
    * Errors are still normalised to {@link KalvoraRpcError}.
    */
-  readonly raw: Client<typeof APIService>;
+  readonly raw: Client<typeof apiServiceWithProposalDetail>;
   private authorizedFeeCache: { at: number; tokens: AuthorizedFeeToken[] } | undefined;
   private static readonly AUTHORIZED_FEE_TTL_MS = 60_000;
 
   /** @param config - Endpoint / transport configuration. Defaults to protonet over HTTPS. */
   constructor(config: GRPCConfig = {}) {
-    this.raw = createClient(APIService, config);
+    this.raw = createClient(apiServiceWithProposalDetail, config);
   }
 
   // --------------------------------------------------------------------------
@@ -715,6 +746,41 @@ export class KalvoraQueryClient {
       statuses: raw.proposalStatuses.map(toProposalStatusView),
       raw
     };
+  }
+
+  /**
+   * Read one active proposal and one page of canonical voter identities.
+   *
+   * Pass the returned `nextVoterOffset` and `stateDigest` to read the next
+   * page when `hasMore` is true. An older gateway can return `UNIMPLEMENTED`.
+   *
+   * @param proposalId - Raw 32-byte proposal hash, as bytes or hex
+   */
+  async getProposalDetail(proposalId: string | Uint8Array, options: ProposalDetailOptions = {}): Promise<ProposalDetailResponse> {
+    const id = proposalDetailHash(proposalId, 'proposalId');
+    const { voterOffset = 0, pageSize = 0, expectedStateDigest } = options;
+    if (!Number.isInteger(voterOffset) || voterOffset < 0 || voterOffset > 0xffff_ffff) {
+      throw new Error('voterOffset must be a uint32');
+    }
+    if (!Number.isInteger(pageSize) || pageSize < 0 || pageSize > 1000) {
+      throw new Error('pageSize must be an integer from 0 to 1000');
+    }
+    const digest = expectedStateDigest === undefined
+      ? undefined
+      : proposalDetailHash(expectedStateDigest, 'expectedStateDigest');
+    const detail = await this.raw.proposalDetail(create(ProposalDetailRequestSchema, {
+      proposalId: id,
+      voterOffset,
+      pageSize,
+      ...(digest ? { expectedStateDigest: digest } : {})
+    }));
+    if (!bytesEqual(detail.proposalId, id) || detail.voterOffset !== voterOffset) {
+      throw new Error('ProposalDetail response does not match the requested proposal and voter offset');
+    }
+    if (detail.stateDigest.length !== 32 || (digest && !bytesEqual(detail.stateDigest, digest))) {
+      throw new Error('ProposalDetail response has an invalid state digest');
+    }
+    return detail;
   }
 
   // --------------------------------------------------------------------------

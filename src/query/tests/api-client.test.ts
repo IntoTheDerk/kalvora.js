@@ -5,11 +5,19 @@
  * `createClient`) and `@connectrpc/connect-web`; this file opts out so the
  * real client, transport and error normalisation are exercised.
  */
-import { create, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError, createRouterTransport, type ServiceImpl } from '@connectrpc/connect';
+import { encodeEnvelopes } from '@connectrpc/connect/protocol';
 import bs58 from 'bs58';
 import { describe, expect, it, vi } from 'vitest';
 
+import {
+  ProposalDetailPhase,
+  ProposalDetailRequestSchema,
+  ProposalDetailResponseSchema,
+  ProposalDetailService,
+  type ProposalDetailRequest
+} from '../../../proto/generated/compat/proposal_detail_pb.js';
 import {
   APIService,
   BlockRequest,
@@ -954,6 +962,136 @@ describe('getProposalLedger', () => {
     });
     await query.getProposalLedger(PROPOSAL_TYPE.LEDGER_BY_ID, 'L1');
     expect(type).toBe(3);
+  });
+});
+
+describe('getProposalDetail', () => {
+  const proposalId = hash32(0xa1);
+  const stateDigest = hash32(0xc2);
+
+  it('uses the API path and preserves council rules, optional zeroes and canonical paged identities', async () => {
+    const widerWallet = new Uint8Array(1126).fill(0xa5);
+    const secondWallet = hash32(0x32);
+    const requests: ProposalDetailRequest[] = [];
+    const urls: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      urls.push(request.url);
+      const page = fromBinary(ProposalDetailRequestSchema, new Uint8Array(await request.arrayBuffer()).subarray(5));
+      requests.push(page);
+      const first = page.voterOffset === 0;
+      const detail = create(ProposalDetailResponseSchema, {
+        proposalId,
+        contractId: 'PUBLIC-COUNCIL',
+        start: { seconds: 1_750_000_000n, nanos: 10 },
+        end: { seconds: 1_750_604_800n, nanos: 20 },
+        optionsSet: true,
+        numberOfOptions: 2,
+        phase: ProposalDetailPhase.POST_GOVERNANCE,
+        stage: 0,
+        granular: {
+          threshold: 5000,
+          regularQuorum: 6000,
+          votingInstrument: 'GRANULAR',
+          whitelistSize: 2,
+          participantCount: 1,
+          closed: true,
+          closedSeconds: 1_750_000_000n,
+          yesWeight: '0',
+          noWeight: '0',
+          optionWeights: ['0', '0'],
+          resultReady: true
+        },
+        voters: first ? [{ wallet: widerWallet, vote: { wallet: widerWallet, option: 0, weight: '0' } }] : [{ wallet: secondWallet }],
+        voterOffset: page.voterOffset,
+        nextVoterOffset: first ? 1 : 2,
+        hasMore: first,
+        stateDigest,
+        preGovernanceStages: [
+          { votingInstrument: 'PRE1', days: 2, threshold: 3500, regularQuorum: 6000 },
+          { votingInstrument: 'PRE2', days: 1, threshold: 4000, regularQuorum: 6500 }
+        ],
+        promotionPending: true,
+        postGovernanceStages: [
+          { votingInstrument: 'POST1', days: 5, threshold: 2000, regularQuorum: 7500 },
+          { votingInstrument: 'POST2', days: 7, threshold: 6500, regularQuorum: 8000 }
+        ],
+        postGovernanceStage: 0,
+        postGovernanceWinningOption: 0
+      });
+      return new Response(encodeEnvelopes(
+        { flags: 0, data: toBinary(ProposalDetailResponseSchema, detail) },
+        { flags: 128, data: ascii('grpc-status: 0\r\n') }
+      ), { headers: { 'content-type': 'application/grpc-web+proto' } });
+    };
+    const query = createQueryClient({ endpoint: 'https://node.example/api', fetch });
+
+    const first = await query.getProposalDetail(`0x${hex32(0xa1)}`, { pageSize: 1 });
+    const second = await query.getProposalDetail(proposalId, {
+      pageSize: 1,
+      voterOffset: first.nextVoterOffset,
+      expectedStateDigest: first.stateDigest
+    });
+
+    expect(urls).toEqual(Array<string>(2).fill('https://node.example/api/ProposalDetail'));
+    expect(requests).toMatchObject([
+      { proposalId, voterOffset: 0, pageSize: 1, expectedStateDigest: new Uint8Array() },
+      { proposalId, voterOffset: 1, pageSize: 1, expectedStateDigest: stateDigest }
+    ]);
+    expect(first).toMatchObject({
+      phase: 2,
+      stage: 0,
+      postGovernanceStage: 0,
+      postGovernanceWinningOption: 0,
+      promotionPending: true,
+      start: { seconds: 1_750_000_000n, nanos: 10 },
+      end: { seconds: 1_750_604_800n, nanos: 20 },
+      granular: { closedSeconds: 1_750_000_000n, optionWeights: ['0', '0'], resultReady: true },
+      voters: [{ wallet: widerWallet, vote: { wallet: widerWallet, option: 0, weight: '0' } }],
+      nextVoterOffset: 1,
+      hasMore: true,
+      stateDigest
+    });
+    expect(first.preGovernanceStage).toBeUndefined();
+    expect(first.preGovernanceStages).toMatchObject([
+      { votingInstrument: 'PRE1', days: 2, threshold: 3500, regularQuorum: 6000 },
+      { votingInstrument: 'PRE2', days: 1, threshold: 4000, regularQuorum: 6500 }
+    ]);
+    expect(first.postGovernanceStages).toMatchObject([
+      { votingInstrument: 'POST1', days: 5, threshold: 2000, regularQuorum: 7500 },
+      { votingInstrument: 'POST2', days: 7, threshold: 6500, regularQuorum: 8000 }
+    ]);
+    expect(second).toMatchObject({ voters: [{ wallet: secondWallet }], voterOffset: 1, nextVoterOffset: 2, hasMore: false, stateDigest });
+    expect(second.voters[0]?.vote).toBeUndefined();
+  });
+
+  it('preserves the legacy gateway error instead of falling back to the ledger', async () => {
+    const proposalLedger = vi.fn(() => ({}));
+    const query = client({ proposalLedger });
+    await expect(query.getProposalDetail(proposalId)).rejects.toMatchObject({
+      code: Code.Unimplemented,
+      method: 'ProposalDetail',
+      service: 'kal_api.APIService'
+    });
+    expect(proposalLedger).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid pagination and unexpected response identity or digest', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const query = createQueryClient({ endpoint: 'https://node.example', fetch });
+    await expect(query.getProposalDetail(hash32(1).subarray(0, 31))).rejects.toThrow('proposalId');
+    await expect(query.getProposalDetail(proposalId, { voterOffset: -1 })).rejects.toThrow('voterOffset');
+    await expect(query.getProposalDetail(proposalId, { pageSize: 1001 })).rejects.toThrow('pageSize');
+    await expect(query.getProposalDetail(proposalId, { expectedStateDigest: '1234' })).rejects.toThrow('expectedStateDigest');
+    expect(fetch).not.toHaveBeenCalled();
+
+    const transport = createRouterTransport(({ rpc }) => {
+      const method = { ...ProposalDetailService.method.proposalDetail, parent: APIService };
+      rpc(method, request => ({ proposalId: request.voterOffset ? hash32(1) : proposalId, stateDigest, voterOffset: request.voterOffset }));
+    });
+    const fixtureQuery = createQueryClient({ transport });
+    await expect(fixtureQuery.getProposalDetail(proposalId, { voterOffset: 1 })).rejects.toThrow('requested proposal');
+    await expect(fixtureQuery.getProposalDetail(proposalId, { expectedStateDigest: hex32(2) })).rejects.toThrow('invalid state digest');
   });
 });
 

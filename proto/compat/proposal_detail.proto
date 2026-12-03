@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package kalvora.sdk.compat;
+
+import "google/protobuf/timestamp.proto";
+import "txn.proto";
+
+// Read-only wire slice of kal_api.APIService.ProposalDetail from kal-network
+// 9ce0d1c4ef6535267f74c9bb82a630b63d0210db. Keep the vendored transaction and
+// validator protocols on their current release until the SDK migrates both.
+service ProposalDetailService {
+  rpc ProposalDetail(ProposalDetailRequest) returns (ProposalDetailResponse);
+}
+
+message ProposalDetailRequest {
+  bytes proposal_id = 1;
+  uint32 voter_offset = 2;
+  uint32 page_size = 3; // Zero selects 100; maximum 1000.
+  bytes expected_state_digest = 4;
+}
+
+message GranularProposalDetail {
+  uint32 threshold = 1;
+  uint32 regular_quorum = 2;
+  optional string voting_instrument = 3;
+  uint32 whitelist_size = 4;
+  uint32 participant_count = 5; // Includes recorded zero-weight votes.
+  bool closed = 6;
+  uint64 closed_seconds = 7;
+  string yes_weight = 8;
+  string no_weight = 9;
+  repeated string option_weights = 10; // Includes against at index zero.
+  bool result_ready = 11; // Ready for processing, not a committed result.
+}
+
+message GranularVote {
+  bytes wallet = 1;
+  optional bool support = 2;
+  optional uint32 option = 3;
+  string weight = 4;
+}
+
+message GranularVoterStatus {
+  bytes wallet = 1; // Canonical identity, including wider forms.
+  optional GranularVote vote = 2;
+}
+
+enum ProposalDetailPhase {
+  REGULAR_GOVERNANCE = 0;
+  PRE_GOVERNANCE = 1;
+  POST_GOVERNANCE = 2;
+}
+
+message ProposalDetailResponse {
+  bytes proposal_id = 1;
+  string contract_id = 2;
+  google.protobuf.Timestamp start = 3;
+  google.protobuf.Timestamp end = 4;
+  bool options_set = 5;
+  uint32 number_of_options = 6;
+  ProposalDetailPhase phase = 7;
+  uint32 stage = 8;
+  optional GranularProposalDetail granular = 9;
+  repeated GranularVoterStatus voters = 10;
+  uint32 voter_offset = 11;
+  uint32 next_voter_offset = 12;
+  bool has_more = 13;
+  bytes state_digest = 14;
+  repeated kal_txn.PreGovernance pre_governance_stages = 15;
+  optional uint32 pre_governance_stage = 16;
+  bool promotion_pending = 17;
+  repeated kal_txn.PreGovernance post_governance_stages = 18;
+  optional uint32 post_governance_stage = 19;
+  optional uint32 post_governance_winning_option = 20;
+}

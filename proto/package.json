@@ -5,6 +5,7 @@
   "type": "module",
   "files": [
     "*.proto",
+    "compat/*.proto",
     "buf.yaml",
     "buf.gen.yaml",
     "build.ts",

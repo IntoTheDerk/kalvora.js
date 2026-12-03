@@ -26,6 +26,7 @@ Typed, read-only access to Kalvora network state. Full guide:
 | `GetAllAuthorizedFees` | `getAuthorizedFeeTokens` |
 | `Block` | `getBlock`, `hasBlock`, `getLatestBlockHeight`, `getTransactionResult`, `waitForTransaction` |
 | `ProposalLedger` | `getProposalLedger` |
+| `ProposalDetail` | `getProposalDetail` |
 | `SmartContractEventsSearch` | `searchSmartContractEvents` |
 | `Database` | `getDatabaseValue`, `getCurrencyEquivalent` (`CURRENCY_EQUIVALENTS`), `getContractSupply` (`CONTRACT_SUPPLY`) |
 | Validator `Nonce`, `Balance` | `ValidatorQueryClient.getNonce`, `.getBalance` |
@@ -38,6 +39,20 @@ block/gossip/attestation streams. `SmartContractEvents` is a validator push
 to a server you register; this SDK does not listen, and
 `acceptSmartContractEvent` verifies a response you already have.
 Every client exposes `.raw` for direct protobuf access.
+
+## Active proposal detail
+
+`getProposalDetail` reads one active proposal by its 32-byte hash (hex or
+`Uint8Array`). The response retains exact wallet bytes, decimal weight strings,
+and the presence of zero-based council indices. It includes ordered PRE and
+POST council rules and granular voting data when present. `resultReady` means
+the granular tally is ready for processing.
+
+Continue a voter listing with the preceding page's `nextVoterOffset` and
+`stateDigest` while `hasMore` is true. If the validator returns `ABORTED`, restart
+at offset zero. Older gateways can return `UNIMPLEMENTED`.
+
+See the [proposal detail example](examples/proposal-detail.ts) for a voter listing.
 
 ## Decoders
 

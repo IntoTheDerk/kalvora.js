@@ -24,6 +24,7 @@ export {
   type ConfirmedTransaction,
   type ContractFeeInfo,
   type ContractInfo,
+  type ProposalDetailOptions,
   type ProposalLedgerView,
   type ProposalStatusView,
   type SmartContractEvent,
@@ -32,6 +33,14 @@ export {
   type WaitForTransactionOptions,
   type WalletItem
 } from './api-client.js';
+
+export {
+  ProposalDetailPhase,
+  type GranularProposalDetail,
+  type GranularVote,
+  type GranularVoterStatus,
+  type ProposalDetailResponse
+} from '../../proto/generated/compat/proposal_detail_pb.js';
 
 export {
   acceptSmartContractEvent,

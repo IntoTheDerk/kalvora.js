@@ -492,13 +492,13 @@ function copyProtoFiles(): void {
   
   if (existsSync(protoSourceDir)) {
     // Copy all .proto files
-    const protoFiles = ['kal_api.proto', 'txn.proto', 'validator.proto', 'guardian.proto'];
+    const protoFiles = ['kal_api.proto', 'txn.proto', 'validator.proto', 'guardian.proto', 'compat/proposal_detail.proto'];
     for (const file of protoFiles) {
       const sourceFile = join(protoSourceDir, file);
       const destFile = join(protoDestDir, file);
       if (existsSync(sourceFile)) {
         // Ensure destination directory exists
-        mkdirSync(protoDestDir, { recursive: true });
+        mkdirSync(dirname(destFile), { recursive: true });
         cpSync(sourceFile, destFile);
       }
     }
