@@ -10,7 +10,7 @@ import { CoinTXNSchema, type CoinTXN } from '../../../proto/generated/txn_pb.js'
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { FalconWallet } from '../../wallet-creation/falcon.js';
 import { createMultisigWallet, type MultisigClassPolicy } from '../../wallet-registration/multisig.js';
-import { assembleMultisigTransfer, assertMultisigTransferCurrent, prepareMultisigTransfer, quoteMultisigTransfer,
+import { assembleMultisigTransfer, assertMultisigTransferCurrent, multisigTransferAllowsDeadline, prepareMultisigTransfer, quoteMultisigTransfer,
   signMultisigTransfer, verifyMultisigTransferWitness, type MultisigTransferTerms } from '../multisig.js';
 
 vi.unmock('@connectrpc/connect');
@@ -70,6 +70,43 @@ describe('detached native policy wallet Coin approvals', () => {
         now.mockReturnValue(live.timestampMs+600000); return alice.sign(bytes);
       } })).rejects.toThrow('ten-minute');
     } finally {now.mockRestore();}
+  });
+
+  it('signs an optional deadline that replaces the ten-minute limit, only for policies of at least two members', async () => {
+    const alice = FalconWallet.generate(network), bob = FalconWallet.generate(network);
+    const shared = createMultisigWallet([alice.publicKey,bob.publicKey], 2), single = createMultisigWallet([alice.publicKey,bob.publicKey], 1);
+    const created = Date.now() - 86_400_000;
+    const live = { ...terms, walletAddress:shared.address, chainId:alice.chainId, timestampMs:created, expiresAtMs:created + 2 * 86_400_000 };
+    const { expiresAtMs:_, ...plain } = live;
+    const withDeadline = prepareMultisigTransfer(shared, live), without = prepareMultisigTransfer(shared, plain);
+    expect(withDeadline.transaction.base!.expiresAt!.seconds).toBe(BigInt(Math.floor(live.expiresAtMs / 1000)));
+    expect(without.transaction.base!.expiresAt).toBeUndefined();
+    expect(Buffer.from(withDeadline.signingBytes).equals(Buffer.from(without.signingBytes))).toBe(false);
+    // A day-old request is still signable before its deadline, and its witness is bound to that deadline.
+    const witness = await signMultisigTransfer(shared, live, alice);
+    expect(verifyMultisigTransferWitness(shared, live, witness)).toBe(true);
+    expect(verifyMultisigTransferWitness(shared, { ...live, expiresAtMs:live.expiresAtMs + 1000 }, witness)).toBe(false);
+    expect(verifyMultisigTransferWitness(shared, plain, witness)).toBe(false);
+    await expect(signMultisigTransfer(shared, plain, alice)).rejects.toThrow('ten-minute');
+    const signed = await assembleMultisigTransfer(shared, live, [witness, await signMultisigTransfer(shared, live, bob)]);
+    expect(signed.base!.expiresAt!.seconds).toBe(BigInt(Math.floor(live.expiresAtMs / 1000)));
+
+    const now = vi.spyOn(Date,'now');
+    try {
+      now.mockReturnValue(live.expiresAtMs);
+      expect(() => assertMultisigTransferCurrent(live)).not.toThrow();
+      now.mockReturnValue(live.expiresAtMs + 1);
+      expect(() => assertMultisigTransferCurrent(live)).toThrow('deadline has passed');
+      await expect(signMultisigTransfer(shared, live, alice)).rejects.toThrow('deadline has passed');
+      now.mockReturnValue(created - 600_000);
+      expect(() => assertMultisigTransferCurrent(live)).toThrow('Invalid transfer deadline');
+    } finally {now.mockRestore();}
+    expect(() => prepareMultisigTransfer(shared, { ...live, expiresAtMs:created - 1 })).toThrow('Invalid transfer deadline');
+    expect(() => prepareMultisigTransfer(shared, { ...live, expiresAtMs:1.5 })).toThrow('Invalid transfer deadline');
+
+    expect(multisigTransferAllowsDeadline(shared)).toBe(true);
+    expect(multisigTransferAllowsDeadline(single)).toBe(false);
+    expect(() => prepareMultisigTransfer(single, { ...live, walletAddress:single.address })).toThrow('at least two members');
   });
 
   it('quotes only the finalized policy with its own next nonce, eligible fee witnesses and adequate balance', async () => {
@@ -133,6 +170,9 @@ describe('detached native policy wallet Coin approvals', () => {
     const updated = await quoteMultisigTransfer(created, terms.recipient, '11', { transport, transactionContext: newContext });
     expect(updated.chainId).toEqual(newContext.chainId);
     expect(block).not.toHaveBeenCalled();
+    const dated = await quoteMultisigTransfer(created, terms.recipient, '11', config, got.timestampMs, got.timestampMs + 86_400_000);
+    expect(dated.expiresAtMs).toBe(got.timestampMs + 86_400_000);
+    expect(got).not.toHaveProperty('expiresAtMs');
     balance='11';await expect(quoteMultisigTransfer(created,terms.recipient,'11',config)).rejects.toThrow('Insufficient');
     registered=false;await expect(quoteMultisigTransfer(created,terms.recipient,'11',config)).rejects.toThrow('finalized policy');
   });

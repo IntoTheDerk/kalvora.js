@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.10] — prerelease
+
+### Added
+
+- Protocol v47 schemas: `BaseTXN.expires_at`, an optional signed deadline. Shared transfers accept it as `expiresAtMs` in `MultisigTransferTerms` and as the last argument of `quoteMultisigTransfer`. When set, it replaces the ten-minute signing limit, so members can sign and submit until the deadline. `multisigTransferAllowsDeadline` reports whether a wallet's policy qualifies (every way of approving needs at least two members). Omitting it leaves signing bytes and behavior unchanged. It needs v47 validators.
+
 ## [0.0.1-alpha.9] — prerelease
 
 ### Fixed

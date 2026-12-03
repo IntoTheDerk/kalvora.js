@@ -34,6 +34,11 @@ export interface MultisigTransferTerms extends TransactionContext {
   /** The registered policy wallet's next ledger nonce, as a canonical decimal uint64. */
   nonce: string;
   timestampMs: number;
+  /**
+   * Optional signed deadline (BaseTXN.expires_at), inclusive. It replaces the ten-minute age limit, and is
+   * only honored when every way of satisfying the wallet's policy needs at least two members.
+   */
+  expiresAtMs?: number;
 }
 
 export interface MultisigTransferWitness {
@@ -57,10 +62,25 @@ function positiveDecimal(value: unknown, field: string) {
 }
 
 /** Call immediately before broadcasting a previously assembled payment. */
-export function assertMultisigTransferCurrent({ timestampMs }: Pick<MultisigTransferTerms, 'timestampMs'>): void {
-  if (!Number.isSafeInteger(timestampMs) || Math.abs(Date.now() - timestampMs) >= 600_000) {
-    throw new Error('Transfer timestamp is outside the ten-minute signing window');
+export function assertMultisigTransferCurrent({ timestampMs, expiresAtMs }: { timestampMs: number; expiresAtMs?: number | undefined }): void {
+  const now = Date.now();
+  if (expiresAtMs === undefined) {
+    if (!Number.isSafeInteger(timestampMs) || Math.abs(now - timestampMs) >= 600_000) {
+      throw new Error('Transfer timestamp is outside the ten-minute signing window');
+    }
+    return;
   }
+  // A signed deadline replaces the age limit; the creation time keeps its ten minutes of future clock skew.
+  if (!Number.isSafeInteger(timestampMs) || !Number.isSafeInteger(expiresAtMs) || expiresAtMs < timestampMs || timestampMs - now >= 600_000) {
+    throw new Error('Invalid transfer deadline');
+  }
+  if (now > expiresAtMs) throw new Error('Transfer deadline has passed');
+}
+
+/** A signed deadline is honored only when no single member can satisfy the policy alone. */
+export function multisigTransferAllowsDeadline(wallet: MultisigTransferWallet): boolean {
+  const { policy } = reviewedWallet(wallet);
+  return policy.patterns.length > 0 && policy.patterns.every(pattern => pattern.thresholds.reduce((sum, threshold) => sum + threshold.required, 0) >= 2);
 }
 
 /** Construct the single-input, single-output native payment reviewed by each participant. No RPCs. */
@@ -73,8 +93,14 @@ export function prepareMultisigTransfer(wallet: MultisigTransferWallet, terms: M
   const feeAmount = positiveDecimal(terms.feeAmountParts, 'fee cap');
   const nonce = parseUint64(positiveDecimal(terms.nonce, 'nonce'), 'nonce');
   const walletAddress = decodeWalletAddress(reviewed.address);
+  const { expiresAtMs } = terms;
+  if (expiresAtMs !== undefined) {
+    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs < terms.timestampMs) throw new Error('Invalid transfer deadline');
+    if (!multisigTransferAllowsDeadline(wallet)) throw new Error('A transfer deadline needs a policy of at least two members');
+  }
   const transaction = create(CoinTXNSchema, {
     base: { ...context, publicKey: { walletAddress }, timestamp: toTimestampInit(new Date(terms.timestampMs)),
+      ...(expiresAtMs === undefined ? {} : { expiresAt: toTimestampInit(new Date(expiresAtMs)) }),
       feeId: KALVORA_NATIVE_TOKEN, feeAmount },
     contractId: KALVORA_NATIVE_TOKEN,
     auth: { publicKey: [{ walletAddress }], nonce: [nonce] },
@@ -94,8 +120,8 @@ function witnessIdentity(memberAddresses: readonly string[], witness: Pick<Multi
 /** Reconstruct the trusted wallet, chain, destination, cap and nonce before requesting a signature. */
 export async function signMultisigTransfer(wallet: MultisigTransferWallet, terms: MultisigTransferTerms, signer: KalvoraSigner): Promise<MultisigTransferWitness> {
   const { transaction, signingBytes, wallet: reviewed } = prepareMultisigTransfer(wallet, terms);
-  const timestampMs = terms.timestampMs;
-  assertMultisigTransferCurrent({ timestampMs });
+  const { timestampMs, expiresAtMs } = terms;
+  assertMultisigTransferCurrent({ timestampMs, expiresAtMs });
   const publicKey = signer.publicKey;
   const slot = signer.walletAddress ? reviewed.memberAddresses.indexOf(signer.walletAddress) : -1;
   const identity = witnessIdentity(reviewed.memberAddresses, { slot, publicKey });
@@ -103,7 +129,7 @@ export async function signMultisigTransfer(wallet: MultisigTransferWallet, terms
   if (!base) throw new Error('Missing Coin base');
   const signature = await singleProof({ ...identity, ...(signer.chainId ? { chainId: signer.chainId } : {}), sign: bytes => signer.sign(bytes) },
     decodeWalletAddress(identity.walletAddress), signingBytes, base.chainId);
-  assertMultisigTransferCurrent({ timestampMs });
+  assertMultisigTransferCurrent({ timestampMs, expiresAtMs });
   return { slot, publicKey, signature };
 }
 
@@ -141,11 +167,12 @@ export async function assembleMultisigTransfer(wallet: MultisigTransferWallet, t
 
 /** Read the finalized policy, policy nonce, member key variants and full native fee estimate via the caller's trusted RPC. */
 export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, recipient: string, amountParts: string,
-  config: GRPCConfig, timestampMs = Date.now()): Promise<MultisigTransferTerms> {
-  assertMultisigTransferCurrent({ timestampMs });
+  config: GRPCConfig, timestampMs = Date.now(), expiresAtMs?: number): Promise<MultisigTransferTerms> {
+  assertMultisigTransferCurrent({ timestampMs, expiresAtMs });
   if (!config.transactionContext) throw new Error('A trusted transaction context is required');
   const chainId = transactionContextFields(CoinTXNSchema.typeName, config.transactionContext).chainId;
-  const initial = { chainId, recipient, amountParts, nonce: '1', feeAmountParts: '1', timestampMs };
+  const deadline = expiresAtMs === undefined ? {} : { expiresAtMs };
+  const initial = { chainId, recipient, amountParts, nonce: '1', feeAmountParts: '1', timestampMs, ...deadline };
   const { transaction, wallet: reviewed } = prepareMultisigTransfer(wallet, initial);
   const query = createQueryClient(config);
   const record = await query.getSigningWallet(reviewed.address);
@@ -191,6 +218,6 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   const feeAmountParts = positiveDecimal(quoted.base?.feeAmount, 'quoted fee');
   const balance = await query.getBalanceOrZero(reviewed.address, KALVORA_NATIVE_TOKEN);
   if (balance.balance < BigInt(amountParts) + BigInt(feeAmountParts)) throw new Error('Insufficient native balance for amount and fees');
-  assertMultisigTransferCurrent({ timestampMs });
-  return { walletAddress: reviewed.address, chainId, recipient, amountParts, feeAmountParts, nonce: nonce.toString(), timestampMs };
+  assertMultisigTransferCurrent({ timestampMs, expiresAtMs });
+  return { walletAddress: reviewed.address, chainId, recipient, amountParts, feeAmountParts, nonce: nonce.toString(), timestampMs, ...deadline };
 }
