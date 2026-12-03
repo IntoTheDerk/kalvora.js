@@ -25,79 +25,126 @@ export function verifyFalconSignature(rawPublicKey: Uint8Array, message: Uint8Ar
   }
 }
 
-export interface FalconWalletOptions {
+export interface FalconKeyOptions {
   networkName: 'kal_main' | 'kal_proto';
-  /** Operator-published final block-zero hash, in hex. */
-  genesisHash: string;
   variant?: FalconVariant;
   walletHash?: WalletHash;
 }
 
-/** Sensitive, unencrypted backup. Store it in the caller's protected key store. */
-export interface FalconWalletBackup {
-  version: 1;
-  networkName: FalconWalletOptions['networkName'];
+export interface FalconWalletOptions extends FalconKeyOptions {
+  /** Block zero used to derive the wire context for this explicitly bound signer. */
   genesisHash: string;
+}
+
+interface BackupFields {
+  networkName: FalconKeyOptions['networkName'];
   variant: FalconVariant;
   walletHash: WalletHash;
   walletAddress: string;
   secretKey: string;
 }
 
-/** Single-key Falcon wallet. The selected hash is part of the wallet's identity. */
-export class FalconWallet implements KalvoraSigner {
+/** Sensitive, unencrypted backup. Store it in the caller's protected key store. */
+export interface FalconWalletBackup extends BackupFields {
+  version: 1;
+  genesisHash: string;
+}
+
+/** Key material and address selection survive a change in the validator's wire context. */
+export interface FalconKeyBackup extends BackupFields {
+  version: 2;
+}
+
+function restoreKeyPair(backup: BackupFields) {
+  if (!Number.isInteger(backup.walletHash)) throw new Error('Invalid Falcon wallet backup');
+  const algo = algorithm(backup.variant);
+  const secretLength = algo.lengths.secretKey as number;
+  if (typeof backup.secretKey !== 'string' || backup.secretKey.length > Math.ceil(secretLength * 8 / Math.log2(58))) {
+    throw new Error('Invalid Falcon backup secret key length');
+  }
+  const secretKey = bs58.decode(backup.secretKey);
+  if (secretKey.length !== secretLength) throw new Error('Invalid Falcon backup secret key length');
+  const publicKey = algo.getPublicKey(secretKey);
+  if (bs58.encode(deriveFalconAddress(publicKey, backup.walletHash)) !== backup.walletAddress) {
+    throw new Error('Backup address does not match the Falcon key and wallet hash');
+  }
+  return { publicKey, secretKey };
+}
+
+abstract class FalconSigner implements KalvoraSigner {
   readonly publicKey: string;
   readonly walletAddress: string;
   readonly variant: FalconVariant;
   readonly walletHash: WalletHash;
-  readonly networkName: FalconWalletOptions['networkName'];
-  readonly genesisHash: string;
+  readonly networkName: FalconKeyOptions['networkName'];
   readonly #secretKey: Uint8Array;
   readonly #rawPublicKey: Uint8Array;
-  readonly #chainId: Uint8Array;
 
-  private constructor(options: FalconWalletOptions, rawPublicKey: Uint8Array, secretKey: Uint8Array) {
-    this.#chainId = deriveChainId(options.networkName, options.genesisHash);
+  protected constructor(options: FalconKeyOptions, keys: { publicKey: Uint8Array; secretKey: Uint8Array }) {
+    if (options.networkName !== 'kal_main' && options.networkName !== 'kal_proto') throw new Error('Unknown Falcon network');
     this.networkName = options.networkName;
-    this.genesisHash = options.genesisHash;
-    this.variant = falconVariantFromKey(rawPublicKey);
+    this.variant = falconVariantFromKey(keys.publicKey);
     this.walletHash = options.walletHash ?? WALLET_HASH.BLAKE3_256;
-    this.#rawPublicKey = rawPublicKey;
-    this.#secretKey = secretKey;
-    this.publicKey = bs58.encode(rawPublicKey);
-    this.walletAddress = bs58.encode(deriveFalconAddress(rawPublicKey, this.walletHash));
-  }
-
-  static generate(options: FalconWalletOptions): FalconWallet {
-    const keys = algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen();
-    return new FalconWallet(options, keys.publicKey, keys.secretKey);
-  }
-
-  static restore(backup: FalconWalletBackup): FalconWallet {
-    if (backup.version !== 1 || !Number.isInteger(backup.walletHash)) throw new Error('Invalid Falcon wallet backup');
-    const secretLength = algorithm(backup.variant).lengths.secretKey as number;
-    if (typeof backup.secretKey !== 'string' || backup.secretKey.length > Math.ceil(secretLength * 8 / Math.log2(58))) {
-      throw new Error('Invalid Falcon backup secret key length');
-    }
-    const secretKey = bs58.decode(backup.secretKey);
-    const rawPublicKey = algorithm(backup.variant).getPublicKey(secretKey);
-    const wallet = new FalconWallet(backup, rawPublicKey, secretKey);
-    if (wallet.walletAddress !== backup.walletAddress) throw new Error('Backup address does not match the Falcon key and wallet hash');
-    return wallet;
+    this.#rawPublicKey = keys.publicKey;
+    this.#secretKey = keys.secretKey;
+    this.publicKey = bs58.encode(keys.publicKey);
+    this.walletAddress = bs58.encode(deriveFalconAddress(keys.publicKey, this.walletHash));
   }
 
   get address(): string { return this.walletAddress; }
   get rawPublicKey(): Uint8Array { return this.#rawPublicKey.slice(); }
-  get chainId(): Uint8Array { return this.#chainId.slice(); }
 
   async sign(data: Uint8Array): Promise<Uint8Array> {
     return algorithm(this.variant).sign(data, this.#secretKey);
   }
 
-  exportBackup(): FalconWalletBackup {
+  protected backupFields(): BackupFields {
     return {
-      version: 1, variant: this.variant, walletHash: this.walletHash, networkName: this.networkName,
-      genesisHash: this.genesisHash, walletAddress: this.walletAddress, secretKey: bs58.encode(this.#secretKey)
+      variant: this.variant, walletHash: this.walletHash, networkName: this.networkName,
+      walletAddress: this.walletAddress, secretKey: bs58.encode(this.#secretKey)
     };
+  }
+}
+
+/** Offline Falcon key. Supply the current transaction context when building a chain transaction. */
+export class FalconKey extends FalconSigner {
+  static generate(options: FalconKeyOptions): FalconKey {
+    return new FalconKey(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen());
+  }
+
+  static restore(backup: FalconKeyBackup | FalconWalletBackup): FalconKey {
+    if (backup.version !== 1 && backup.version !== 2) throw new Error('Invalid Falcon wallet backup');
+    return new FalconKey(backup, restoreKeyPair(backup));
+  }
+
+  exportBackup(): FalconKeyBackup {
+    return { version: 2, ...this.backupFields() };
+  }
+}
+
+/** Single-key Falcon wallet explicitly bound to a wire chain ID by the caller. */
+export class FalconWallet extends FalconSigner {
+  readonly genesisHash: string;
+  readonly #chainId: Uint8Array;
+
+  private constructor(options: FalconWalletOptions, keys: { publicKey: Uint8Array; secretKey: Uint8Array }) {
+    super(options, keys);
+    this.genesisHash = options.genesisHash;
+    this.#chainId = deriveChainId(options.networkName, options.genesisHash);
+  }
+
+  static generate(options: FalconWalletOptions): FalconWallet {
+    return new FalconWallet(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen());
+  }
+
+  static restore(backup: FalconWalletBackup): FalconWallet {
+    if (backup.version !== 1) throw new Error('Invalid Falcon wallet backup');
+    return new FalconWallet(backup, restoreKeyPair(backup));
+  }
+
+  get chainId(): Uint8Array { return this.#chainId.slice(); }
+
+  exportBackup(): FalconWalletBackup {
+    return { version: 1, ...this.backupFields(), genesisHash: this.genesisHash };
   }
 }
