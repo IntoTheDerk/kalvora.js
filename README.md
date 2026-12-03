@@ -56,7 +56,7 @@ or any signer you write.
 ## Install
 
 ```bash
-npm install kalvora.js
+npm install --save-exact kalvora.js@0.0.2-alpha.0
 ```
 
 Use Node.js 20.19 or later for the SDK toolchain. Falcon signing requires a
@@ -76,7 +76,7 @@ development line; consumers without Solana packages need not add them.
 Before using the full root ESM API or the bridge examples, install the peers:
 
 ```bash
-npm install kalvora.js @solana/web3.js@^1.98.4 @solana/spl-token@^0.4.14
+npm install --save-exact kalvora.js@0.0.2-alpha.0 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
 ```
 
 Existing root ESM consumers upgrading from automatic optional dependencies must
@@ -239,6 +239,7 @@ strings shared with wallet apps are exported as constants
 | [Getting started](./docs/guides/getting-started.md) | Wallets, connecting, sending, external signers, errors |
 | [HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
 | [Transactions](./docs/guides/transactions.md) | Every transaction type, required permissions, shared options |
+| [V47 multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared payment once, collect proofs across sessions and reconcile the signed result |
 | [Contract IDs](./docs/guides/contract-ids.md) | Checksummed Base58 ids, genesis ids, deriving an id while creating a contract |
 | [Querying](./docs/guides/querying.md) | Query clients, blocks, results, events, guardian payloads, raw access |
 | [Proposals](./src/proposal/README.md) | Text proposals and proposals that execute a coin transfer |

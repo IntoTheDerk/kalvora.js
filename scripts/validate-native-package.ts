@@ -4,10 +4,16 @@ import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+// Windows supplies npm.cmd. Run its JavaScript CLI directly without a shell.
+const npmCommand = process.platform === 'win32' ? process.execPath : 'npm';
+const npmPrefix = process.platform === 'win32' ? [
+  process.env.npm_execpath?.endsWith('npm-cli.js') ? process.env.npm_execpath :
+    join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+] : [];
 
 const runtimeCheck = `
 import assert from 'node:assert/strict';
@@ -111,12 +117,12 @@ export async function validateNativePackage(projectRoot: string): Promise<void> 
     for (const file of [...manifest.files, 'package-lock.json']) {
       cpSync(join(projectRoot, file), join(fixture, file), { recursive: true });
     }
-    const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+    const packed = JSON.parse(execFileSync(npmCommand, [...npmPrefix, 'pack', '--dry-run', '--ignore-scripts', '--json'], {
       cwd: fixture, encoding: 'utf8', timeout: 60_000
     }));
     const publishedFiles = new Set(packed[0].files.map((file: { path: string }) => file.path));
     for (const file of ['dist/native.js', 'dist/native.d.ts']) assert.ok(publishedFiles.has(file), `${file} is published`);
-    const archive = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json'], {
+    const archive = JSON.parse(execFileSync(npmCommand, [...npmPrefix, 'pack', '--ignore-scripts', '--json'], {
       cwd: fixture, encoding: 'utf8', timeout: 60_000
     }))[0].filename;
     const consumer = join(fixture, 'consumer');
@@ -145,7 +151,7 @@ export async function validateNativePackage(projectRoot: string): Promise<void> 
     // An ordinary install must leave optional peers absent, including when this
     // validator runs inside Git prepare with inherited include flags. No blanket
     // omit=optional: native build tools may need their own optional binaries.
-    execFileSync('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'], {
+    execFileSync(npmCommand, [...npmPrefix, 'install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'], {
       cwd: consumer, stdio: 'pipe', timeout: 120_000,
       env: { ...process.env, npm_config_include: ['dev', 'peer', 'optional'].join('\n\n') }
     });
@@ -193,7 +199,7 @@ export type Consumer = [KalvoraClientOptions, KalvoraNetwork, TokenFeeInfo, Prop
         const path = join(fixture, directory);
         mkdirSync(path);
         writeFileSync(join(path, 'package.json'), JSON.stringify({ name, version }));
-        const filename = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json'], {
+        const filename = JSON.parse(execFileSync(npmCommand, [...npmPrefix, 'pack', '--ignore-scripts', '--json'], {
           cwd: path, encoding: 'utf8', timeout: 15_000
         }))[0].filename;
         return { version, resolved: `file:../${directory}/${filename}` };
@@ -224,7 +230,7 @@ export type Consumer = [KalvoraClientOptions, KalvoraNetwork, TokenFeeInfo, Prop
         npm_config_include: ['dev', 'peer', 'optional'].join('\n\n'),
         npm_config_legacy_peer_deps: 'false', npm_config_force: 'false', npm_config_strict_peer_deps: 'false' };
       for (const name of Object.keys(peers)) {
-        await execFileAsync('npm', ['view', name, '--json', '--offline=false'], { env: resolverEnv, cwd: fixture, timeout: 15_000 });
+        await execFileAsync(npmCommand, [...npmPrefix, 'view', name, '--json', '--offline=false'], { env: resolverEnv, cwd: fixture, timeout: 15_000 });
       }
       for (const [label, web3, token, compatible] of [
         ['compatible', 0, 0, true], ['incompatible-web3', 1, 0, false], ['incompatible-token', 0, 1, false]
@@ -246,7 +252,7 @@ export type Consumer = [KalvoraClientOptions, KalvoraNetwork, TokenFeeInfo, Prop
               `node_modules/${name}`, { version: peer.version, resolved: peer.resolved }
             ])) }
         }));
-        const install = execFileAsync('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', '--json'], {
+        const install = execFileAsync(npmCommand, [...npmPrefix, 'install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', '--json'], {
           cwd: path, env: resolverEnv, timeout: 30_000
         });
         if (compatible) {

@@ -11,13 +11,14 @@ import { UniversalFeeCalculator, type FeeConfigHelper } from '../../shared/fee-c
 import { logger } from '../../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../../shared/tx/base.js';
+import { transactionTimeOptions } from '../../shared/tx/expiry.js';
 import { parseUint256, type StandardTXNOptions } from '../../shared/tx/standard.js';
 import { PROTONET_GRPC_CONFIG } from '../../shared/utils/testing-defaults/index.js';
 import type { GRPCConfig } from '../../types/index.js';
 
 export type SmartContractBaseTXNOptions = Pick<StandardTXNOptions,
   'memo' | 'grpcConfig' | 'nonce' | 'feeId' | 'feeAmountParts' | 'overestimatePercent' |
-  'proofLayout' | 'nonNativeMultiplier' | 'timestamp'>;
+  'proofLayout' | 'nonNativeMultiplier' | 'timestamp' | 'expiresAt'>;
 
 export async function buildSmartContractBaseTXN(
   publicKeyBase58Identifier: string,
@@ -45,7 +46,7 @@ export async function buildSmartContractBaseTXN(
   return {
     base: buildStandardBaseTXN({ publicKeyId: publicKeyBase58Identifier, nonce, feeId: effectiveFeeId,
       ...(options.memo !== undefined && { memo: options.memo }),
-      ...(options.timestamp && { timestamp: options.timestamp }),
+      ...transactionTimeOptions(options),
       ...(options.feeAmountParts !== undefined && { feeAmountParts: parseUint256(options.feeAmountParts, 'feeAmountParts', false) }),
       ...(grpcConfig.transactionContext && { context: grpcConfig.transactionContext })
     }, operation.slice(5)),

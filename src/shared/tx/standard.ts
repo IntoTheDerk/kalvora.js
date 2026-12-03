@@ -54,6 +54,7 @@ import { PROTONET_GRPC_CONFIG } from '../utils/testing-defaults/index.js';
 import { isValidContractId } from '../utils/validation.js';
 
 import { buildStandardBaseTXN, getAddressAndNonce } from './base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from './expiry.js';
 
 // ============================================================================
 // OPTIONS
@@ -66,7 +67,7 @@ import { buildStandardBaseTXN, getAddressAndNonce } from './base.js';
  * All fields are optional. Omitted values are resolved from the network
  * (nonce, base fee) or fall back to documented defaults.
  */
-export interface StandardTXNOptions {
+export interface StandardTXNOptions extends TransactionTimeOptions {
   proofLayout?: FeeConfig['proofLayout'];
   proposalStages?: FeeConfig['proposalStages'];
   safeSendFeeScaled?: string;
@@ -84,8 +85,6 @@ export interface StandardTXNOptions {
    * network to reject the transaction.
    */
   nonce?: string | number | bigint;
-  /** Transaction timestamp. Defaults to `new Date()`. */
-  timestamp?: Date;
   /** Optional free-form memo stored on-chain in `BaseTXN.memo`. */
   memo?: string;
   /** Base (network) fee instrument. Defaults to {@link KALVORA_NATIVE_TOKEN}. */
@@ -366,7 +365,7 @@ export async function buildStandardTransaction<Desc extends DescMessage>(
     feeId,
     ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }),
     ...(options.memo !== undefined ? { memo: options.memo } : {}),
-    ...(options.timestamp !== undefined ? { timestamp: options.timestamp } : {}),
+    ...transactionTimeOptions(options),
     ...(feeAmountParts !== undefined ? { feeAmountParts } : {})
   }, schema.typeName);
   if (options.safeSend !== undefined) {

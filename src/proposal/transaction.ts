@@ -32,6 +32,7 @@ import {
   KALVORA_NATIVE_TOKEN
 } from '../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../shared/tx/base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import type { StandardTXNOptions } from '../shared/tx/standard.js';
 import { submitStandardTransaction } from '../shared/tx/standard.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
@@ -109,13 +110,12 @@ export interface ProposalConstructionContext {
   observedAtHeight: number;
 }
 
-export interface BuildTextGovernanceProposalTXNOptions {
+export interface BuildTextGovernanceProposalTXNOptions extends TransactionTimeOptions {
   proofLayout?: StandardTXNOptions['proofLayout'];
   proposalStages?: StandardTXNOptions['proposalStages'];
   constructionContext: ProposalConstructionContext;
   grpcConfig?: GRPCConfig;
   nonce?: string | number | bigint;
-  timestamp?: Date;
   memo?: string;
   feeId?: string;
   feeAmountParts?: string;
@@ -200,7 +200,7 @@ export async function buildTextGovernanceProposalTXN(
     ...(grpcConfig.transactionContext ? { context: grpcConfig.transactionContext } : {}),
     nonce,
     ...(memo !== undefined ? { memo } : {}),
-    ...(options.timestamp !== undefined ? { timestamp: options.timestamp } : {}),
+    ...transactionTimeOptions(options),
     ...(feeId !== undefined ? { feeId } : {}),
     ...(options.feeAmountParts !== undefined
       ? { feeAmountParts: validatePositiveInteger(options.feeAmountParts, 'feeAmountParts') }

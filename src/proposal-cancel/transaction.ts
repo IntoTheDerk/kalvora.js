@@ -19,18 +19,18 @@ import {
 import { logger } from '../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../shared/tx/base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import { hexToBytes } from '../shared/utils/byte-utils.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
 import { isValidContractId } from '../shared/utils/validation.js';
 import { optionsForSigner, signBuiltTransaction, type SigningKey } from '../sign/builder.js';
 import type { GRPCConfig } from '../types/index.js';
 
-export interface BuildProposalCancelTXNOptions {
+export interface BuildProposalCancelTXNOptions extends TransactionTimeOptions {
   grpcConfig?: GRPCConfig;
   proofLayout?: ProofLayout;
   nonNativeMultiplier?: number;
   nonce?: string | number | bigint;
-  timestamp?: Date;
   memo?: string;
   feeId?: string;
   feeAmountParts?: string;
@@ -90,7 +90,7 @@ export async function buildProposalCancelTXN(
     publicKeyId: publicKeyBase58Identifier,
     nonce,
     ...(options.memo !== undefined ? { memo: options.memo } : {}),
-    ...(options.timestamp !== undefined ? { timestamp: options.timestamp } : {}),
+    ...transactionTimeOptions(options),
     feeId,
     ...(options.feeAmountParts !== undefined ? { feeAmountParts: options.feeAmountParts } : {})
   }, 'kal_txn.ProposalCancelTXN');
