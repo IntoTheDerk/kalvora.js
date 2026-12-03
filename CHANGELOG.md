@@ -19,6 +19,12 @@ release may change APIs; pin an exact version.
   with Solana already installed: incompatible pins can fail npm installation
   with `ERESOLVE`. This broader alpha installation constraint is intentional.
 
+## [0.0.1-alpha.5] — prerelease
+
+### Added
+
+- Create, import and register wallets with signer classes and alternative threshold rules. Select eligible signing slots and quote their fee proof layout. [Shared wallets](./src/wallet-creation/README.md#shared-wallets)
+
 ## [0.0.1-alpha.4] — prerelease
 
 ### Added
