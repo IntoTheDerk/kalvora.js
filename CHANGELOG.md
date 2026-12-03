@@ -7,6 +7,12 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.1-alpha.7] — prerelease
+
+### Fixed
+
+- Quote Coin recipient initialization using the transferred instrument. Recipients with an existing positive KAL balance are charged the ordinary transfer fee.
+
 ## [0.0.1-alpha.6] — prerelease
 
 ### Added
