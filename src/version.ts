@@ -1,2 +1,2 @@
 /** SDK version shared by the full and native public entries. */
-export const VERSION = '0.0.1-alpha.4' as const;
+export const VERSION = '0.0.1-alpha.5' as const;
