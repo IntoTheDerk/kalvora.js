@@ -35,6 +35,15 @@
 import { KALVORA_PROTONET_NETWORK } from '../shared/network/constants.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 
+import { KALVORA_ACCOUNT_KINDS } from './constants.js';
+import {
+  isSharedTransactionResponse,
+  isSharedWalletAddress,
+  parseSharedTransactionResponse,
+  SharedWalletApprovalRequiredError,
+  type SharedWalletTransactionResult,
+  type TransactionRequestResult
+} from './shared-wallet.js';
 import { WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
 import { decodeAndValidateSignature } from './wallet-signer.js';
 
@@ -147,12 +156,23 @@ export interface KalvoraWCSignMessageResult {
   signature: string; // base64-encoded signature bytes
 }
 
-/** Response from the Kalvora WC get-accounts method (`KALVORA_WC_METHODS[0]`) */
+/**
+ * Response from the Kalvora WC get-accounts method (`KALVORA_WC_METHODS[0]`).
+ * A shared wallet appears as a `KalvoraWCSharedAccount` entry instead
+ * (`kind: 'shared'`, no `publicKey`); check `kind` before reading `publicKey`.
+ */
 export interface KalvoraWCGetAccountsResult {
   accounts: Array<{
+    kind?: typeof KALVORA_ACCOUNT_KINDS.key;
     publicKey: string;  // Complete Base58 Falcon key or a legacy Ed identifier
     address: string;    // Kalvora address
   }>;
+}
+
+/** Shared (multisig policy) wallet account returned by get-accounts: an address and no key. */
+export interface KalvoraWCSharedAccount {
+  kind: typeof KALVORA_ACCOUNT_KINDS.shared;
+  address: string; // Base58 policy wallet address
 }
 
 // ============================================================================
@@ -238,7 +258,15 @@ export class WalletConnectSigner extends WalletSigningAccount implements Kalvora
       }
     });
 
+    if (isSharedTransactionResponse(result)) {
+      throw new SharedWalletApprovalRequiredError(parseSharedTransactionResponse(result));
+    }
     return this.walletAddress ? decodeAndValidateSignature(result.signature, this.publicKey, data) : fromBase64(result.signature);
+  }
+
+  /** Request a transaction signature; same as `sign`, in the `requestTransaction` result shape. */
+  async requestTransaction(data: Uint8Array): Promise<TransactionRequestResult> {
+    return { kind: 'signature', signature: await this.sign(data) };
   }
 
   /**
@@ -259,5 +287,43 @@ export class WalletConnectSigner extends WalletSigningAccount implements Kalvora
     });
 
     return this.walletAddress ? decodeAndValidateSignature(result.signature, this.publicKey, message) : fromBase64(result.signature);
+  }
+}
+
+// ============================================================================
+// WALLETCONNECT SHARED WALLET
+// ============================================================================
+
+/**
+ * A shared (multisig policy) wallet reached through a WalletConnect session.
+ * It has no key, so it is not a `KalvoraSigner`: `requestTransaction` sends
+ * the Kalvora sign-transaction request and returns the wallet's proposal.
+ */
+export class WalletConnectSharedWallet {
+  readonly accountKind = KALVORA_ACCOUNT_KINDS.shared;
+  readonly walletAddress: string;
+  private readonly _client: WCSignClient;
+  private readonly _session: WCSession;
+  private readonly _chainId: string;
+
+  constructor(client: WCSignClient, session: WCSession, walletAddress: string, chainId: string = KALVORA_PROTONET_NETWORK) {
+    if (!isSharedWalletAddress(walletAddress)) throw new Error('Invalid shared wallet address');
+    this._client = client;
+    this._session = session;
+    this.walletAddress = walletAddress;
+    this._chainId = chainId;
+  }
+
+  /** Ask the wallet to propose these transaction signing bytes to the wallet's members. */
+  async requestTransaction(data: Uint8Array): Promise<SharedWalletTransactionResult> {
+    const result = await this._client.request<unknown>({
+      topic: this._session.topic,
+      chainId: this._chainId,
+      request: {
+        method: WC_METHOD.signTransaction,
+        params: { transaction: toBase64(data), walletAddress: this.walletAddress }
+      }
+    });
+    return parseSharedTransactionResponse(result, this.walletAddress);
   }
 }

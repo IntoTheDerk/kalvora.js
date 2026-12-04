@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). While the version is `0.0.x`, any
 release may change APIs; pin an exact version.
 
+## [Unreleased]
+
+### Added
+
+- dApps can work with shared (multisig policy) wallets. A wallet may return a
+  `{ kind: 'shared', address }` account (deep link: `zera_account_kind=shared`)
+  and answer `zera_signTransaction` with `{ status: 'proposed' | 'submitted',
+  proposalId, transactionHash?, walletAddress }` (deep link: `zera_status`,
+  `zera_proposal_id`, `zera_tx_hash`). New: `KalvoraWalletAdapter.accountKind`,
+  `requestTransaction`, `consumePendingTransactionResult` and the
+  `transactionResult` event, `WalletConnectSharedWallet`,
+  `SharedWalletApprovalRequiredError`, `KALVORA_ACCOUNT_KINDS` and
+  `KALVORA_TRANSACTION_RESULT_STATUS`, and four `KALVORA_DEEP_LINK_PARAMS`
+  entries. Existing wire values and key-account behaviour are unchanged; the
+  signing paths throw `SharedWalletApprovalRequiredError` if a shared wallet
+  answers them. [Wallet adapter guide](docs/adapter-integration-guide.md#shared-multisig-policy-wallets)
+
 ## [0.0.2-alpha.1] — 2026-12-03
 
 ### Added
