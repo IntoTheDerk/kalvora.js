@@ -31,7 +31,7 @@ function registeredAddress(key?: PublicKey): Uint8Array {
 }
 
 function padded(signature?: Uint8Array): boolean {
-  return signature?.length === 666 || signature?.length === 1280;
+  return signature?.length === 1280;
 }
 
 function checkKey(key: PublicKey, restricted: boolean): void {

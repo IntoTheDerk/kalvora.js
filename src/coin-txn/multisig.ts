@@ -175,7 +175,7 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   }));
   validatePolicyMemberKeys(reviewed.policy, keys);
   const variants = keys.map(key => {
-    if (key.variant !== 1 && key.variant !== 2) throw new Error('Invalid Falcon variant');
+    if (key.variant !== 2) throw new Error('Falcon-1024 (variant 2) is required');
     return key.variant;
   });
   const layout = multisigFeeProofSlots(slotRules(reviewed.policy), variants, initial.expiresAt !== undefined).map(slot => {

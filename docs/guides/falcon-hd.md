@@ -4,7 +4,7 @@ Falcon HD v2 is the default for new mnemonic accounts. One phrase can restore mu
 
 ## Create two accounts and restore one
 
-Generate an English BIP-39 phrase in the wallet’s private environment and keep it and any passphrase in protected recovery storage. The offline `kalvora.js/wallet` entry point defaults to padded Falcon-512, account `0`, the BLAKE3-256 address hash and an empty passphrase.
+Generate an English BIP-39 phrase in the wallet’s private environment and keep it and any passphrase in protected recovery storage. The offline `kalvora.js/wallet` entry point enforces padded Falcon-1024 (`FALCON_VARIANT.FALCON_1024`, account `0`, BLAKE3-256 address hash, empty passphrase) and rejects Falcon-512.
 
 ```ts
 import { FalconKey, FALCON_HD_V2, FALCON_VARIANT, WALLET_HASH, generateMnemonicPhrase } from 'kalvora.js/wallet';
@@ -15,7 +15,7 @@ const second = FalconKey.fromMnemonic(phrase, { accountIndex: 1 }); // Account 1
 
 const records = [first, second].map((key, accountIndex) => ({
   scheme: FALCON_HD_V2,
-  variant: FALCON_VARIANT.FALCON_512,
+  variant: FALCON_VARIANT.FALCON_1024,
   accountIndex,
   walletHash: WALLET_HASH.BLAKE3_256,
   expectedAddress: key.walletAddress
