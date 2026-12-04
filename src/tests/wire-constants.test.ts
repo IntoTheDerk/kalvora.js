@@ -38,8 +38,17 @@ describe('wallet protocol constants', () => {
       result: 'zera_result',
       error: 'zera_error',
       address: 'zera_address',
-      requestId: 'zera_request_id'
+      requestId: 'zera_request_id',
+      accountKind: 'zera_account_kind',
+      status: 'zera_status',
+      proposalId: 'zera_proposal_id',
+      transactionHash: 'zera_tx_hash'
     });
+  });
+
+  it('pins the shared-wallet account kinds and transaction result statuses', () => {
+    expect(sdk.KALVORA_ACCOUNT_KINDS).toEqual({ key: 'key', shared: 'shared' });
+    expect(sdk.KALVORA_TRANSACTION_RESULT_STATUS).toEqual({ proposed: 'proposed', submitted: 'submitted' });
   });
 
   it('pins the adapter storage keys and cross-tab channel', () => {
