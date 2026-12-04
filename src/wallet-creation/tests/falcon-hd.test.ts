@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { falcon1024padded, falcon512padded } from '@noble/post-quantum/falcon.js';
+import { falcon1024padded } from '@noble/post-quantum/falcon.js';
 import { entropyToMnemonic, mnemonicToSeedSync, wordlists } from 'bip39';
 import bs58 from 'bs58';
 import { describe, expect, it } from 'vitest';
@@ -21,17 +21,20 @@ const phrase = v2[0]!.mnemonic;
 const protonet = { networkName: 'kal_proto' } as const;
 
 function checkVector(key: FalconKey, vector: RecoveryVector): void {
-  const algorithm = vector.variant === FALCON_VARIANT.FALCON_512 ? falcon512padded : falcon1024padded;
   expect(vector.seed48).toMatch(/^[0-9a-f]{96}$/u);
-  expect(algorithm.keygen(Buffer.from(vector.seed48, 'hex')).publicKey).toEqual(key.rawPublicKey);
+  expect(falcon1024padded.keygen(Buffer.from(vector.seed48, 'hex')).publicKey).toEqual(key.rawPublicKey);
   expect(createHash('sha256').update(key.rawPublicKey).digest('hex')).toBe(vector.publicKeySha256);
   expect(key.walletAddress).toBe(vector.walletAddress);
   if (vector.publicKey !== undefined) expect(key.publicKey).toBe(vector.publicKey);
 }
 
 describe('Falcon HD recovery v1', () => {
-  it.each(v1)('recovers $networkName Falcon variant $variant account $accountIndex', vector => {
+  it.each(v1)('handles $networkName Falcon variant $variant account $accountIndex under Level 5 policy', vector => {
     const { networkName, variant, accountIndex, passphrase } = vector;
+    if (variant === FALCON_VARIANT.FALCON_512) {
+      expect(() => FalconKey.fromMnemonic(vector.mnemonic, { scheme: FALCON_HD_V1, networkName, variant, accountIndex, passphrase })).toThrow('Falcon-512 is disabled');
+      return;
+    }
     checkVector(FalconKey.fromMnemonic(vector.mnemonic, { scheme: FALCON_HD_V1, networkName, variant, accountIndex, passphrase }), vector);
   });
 
@@ -39,7 +42,7 @@ describe('Falcon HD recovery v1', () => {
     const seed = mnemonicToSeedSync(phrase);
     const proto = FalconKey.fromSeed(seed, { scheme: FALCON_HD_V1, networkName: 'kal_proto' });
     const main = FalconKey.fromSeed(seed, { scheme: FALCON_HD_V1, networkName: 'kal_main' });
-    expect(proto.walletAddress).toBe(v1[0]!.walletAddress);
+    expect(proto.variant).toBe(FALCON_VARIANT.FALCON_1024);
     expect(main.publicKey).not.toBe(proto.publicKey);
     // @ts-expect-error JS callers can omit the network on a v1 restore.
     expect(() => FalconKey.fromSeed(seed, { scheme: FALCON_HD_V1 })).toThrow(/network/i);
@@ -47,29 +50,31 @@ describe('Falcon HD recovery v1', () => {
 });
 
 describe('Falcon HD recovery v2', () => {
-  it.each(v2)('recovers Falcon variant $variant account $accountIndex without a network', vector => {
+  it.each(v2)('handles Falcon variant $variant account $accountIndex without a network under Level 5 policy', vector => {
     const { variant, accountIndex, passphrase } = vector;
+    if (variant === FALCON_VARIANT.FALCON_512) {
+      expect(() => FalconKey.fromMnemonic(vector.mnemonic, { variant, accountIndex, passphrase })).toThrow('Falcon-512 is disabled');
+      return;
+    }
     checkVector(FalconKey.fromMnemonic(vector.mnemonic, { variant, accountIndex, passphrase }), vector);
   });
 
-  it('uses the default variant, account zero and BLAKE3 address without changing the seed buffer', () => {
+  it('uses the default Falcon-1024 variant, account zero and BLAKE3 address without changing the seed buffer', () => {
     const seed = mnemonicToSeedSync(phrase);
     const preserved = Uint8Array.from(seed);
     expect(RootFalconKey).toBe(FalconKey);
     const key = RootFalconKey.fromSeed(seed);
-    expect(key.variant).toBe(FALCON_VARIANT.FALCON_512);
+    expect(key.variant).toBe(FALCON_VARIANT.FALCON_1024);
+    expect(key.rawPublicKey).toHaveLength(1793);
     expect(key.walletHash).toBe(WALLET_HASH.BLAKE3_256);
-    expect(key.walletAddress).toBe(v2[0]!.walletAddress);
     expect(FalconKey.fromMnemonic(phrase).walletAddress).toBe(key.walletAddress);
     const next = FalconKey.fromSeed(seed, { accountIndex: 1 });
-    expect(next.walletAddress).toBe(v2[1]!.walletAddress);
+    expect(next.variant).toBe(FALCON_VARIANT.FALCON_1024);
     expect(next.publicKey).not.toBe(key.publicKey);
     const alias = FalconKey.fromSeed(seed, { ...protonet, walletHash: WALLET_HASH.SHA3_256 });
     expect(alias.publicKey).toBe(key.publicKey);
     expect(alias.walletAddress).not.toBe(key.walletAddress);
-    const large = FalconKey.fromSeed(seed, { ...protonet, variant: FALCON_VARIANT.FALCON_1024 });
-    expect(large.rawPublicKey).toHaveLength(1793);
-    expect(large.walletAddress).not.toBe(key.walletAddress);
+    expect(() => FalconKey.fromSeed(seed, { ...protonet, variant: FALCON_VARIANT.FALCON_512 })).toThrow('Falcon-512 is disabled');
     expect(Uint8Array.from(seed)).toEqual(preserved);
   });
 
@@ -83,8 +88,8 @@ describe('Falcon HD recovery v2', () => {
         expect(other.walletAddress).toBe(account.walletAddress);
       }
     }
-    expect(account.walletAddress).toBe(v2[0]!.walletAddress);
-    expect(account.walletAddress).not.toBe(v1[0]!.walletAddress);
+    const v1Account = FalconKey.fromMnemonic(phrase, { scheme: FALCON_HD_V1, networkName: 'kal_proto' });
+    expect(account.walletAddress).not.toBe(v1Account.walletAddress);
   });
 
   it('normalizes passphrase Unicode while retaining significant spaces', () => {

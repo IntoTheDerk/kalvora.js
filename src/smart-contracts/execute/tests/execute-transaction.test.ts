@@ -122,7 +122,7 @@ describe('createSmartContractExecuteTXN', () => {
       gasFeeInUsd: 1, proofLayout: { owner: signer.variant }
     }));
     expect(txn.base?.chainId).toEqual(signer.chainId);
-    expect(txn.base?.signature?.length).toBe(666);
+    expect(txn.base?.signature?.length).toBe(1280);
     expect(txn.base?.feeAmount).toBe('123');
     expect(txn.allowances).toMatchObject(allowances);
   });

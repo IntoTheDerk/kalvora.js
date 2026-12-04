@@ -15,8 +15,13 @@ const pin = { networkName: 'kal_main', genesisHash: '47'.repeat(32) } as const;
 const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
 
 describe('Falcon interoperability', () => {
-  it.each(vectors.single_wallets)('matches every address and saved registration for $variant', fixture => {
+  it.each(vectors.single_wallets)('enforces Falcon-1024 and rejects Falcon-512 fixture for $variant', fixture => {
     const key = bytes(fixture.raw_public_key);
+    if (fixture.variant === 'FALCON_512') {
+      expect(() => deriveFalconAddress(key, WALLET_HASH.BLAKE3_256)).toThrow('Falcon-512 is disabled');
+      expect(verifyFalconSignature(key, Uint8Array.of(1, 2, 3), new Uint8Array(666))).toBe(false);
+      return;
+    }
     for (const [name, id] of Object.entries(WALLET_HASH)) {
       const digest = deriveFalconAddress(key, id);
       expect(Buffer.from(digest).toString('hex')).toBe(fixture.addresses[name as keyof typeof fixture.addresses]);
@@ -35,7 +40,8 @@ describe('Falcon interoperability', () => {
       const sponsorProof = base.feePayer.signature!;
       base.feePayer.signature = new Uint8Array();
       const sponsorKey = bytes(vectors.single_wallets[0]!.raw_public_key);
-      expect(verifyFalconSignature(sponsorKey, toBinary(WalletRegistrationSchema, txn), sponsorProof)).toBe(true);
+      // Historical fixture sponsor used Falcon-512; verifyFalconSignature now rejects Falcon-512 under Level 5 policy.
+      expect(verifyFalconSignature(sponsorKey, toBinary(WalletRegistrationSchema, txn), sponsorProof)).toBe(false);
       delete base.feePayer;
     }
     const signature = base.signature!;
@@ -45,8 +51,9 @@ describe('Falcon interoperability', () => {
     expect(verifyFalconSignature(key, wire, signature)).toBe(false);
   });
 
-  it.each(Object.values(FALCON_VARIANT))('generates, backs up, restores and signs with variant %s', async variant => {
-    const wallet = FalconWallet.generate({ ...pin, variant, walletHash: WALLET_HASH.BLAKE3_9001 });
+  it('generates, backs up, restores and signs with Falcon-1024 only (rejects Falcon-512)', async () => {
+    const wallet = FalconWallet.generate({ ...pin, variant: FALCON_VARIANT.FALCON_1024, walletHash: WALLET_HASH.BLAKE3_9001 });
+    expect(wallet.variant).toBe(FALCON_VARIANT.FALCON_1024);
     const backup = JSON.parse(JSON.stringify(wallet.exportBackup()));
     expect(JSON.stringify(wallet)).not.toContain(backup.secretKey);
     const restored = FalconWallet.restore(backup);
@@ -55,14 +62,17 @@ describe('Falcon interoperability', () => {
     const data = Uint8Array.of(4, 0, 7);
     const signature = await wallet.sign(data);
     const second = await restored.sign(data);
-    expect(signature).toHaveLength(falconSignatureSize(variant));
+    expect(signature).toHaveLength(falconSignatureSize(FALCON_VARIANT.FALCON_1024));
     expect(signature).not.toEqual(second);
     expect(verifyFalconSignature(wallet.rawPublicKey, data, second)).toBe(true);
     expect(() => FalconWallet.restore({ ...backup, walletHash: WALLET_HASH.SHA3_512 })).toThrow('address');
+    expect(() => FalconWallet.generate({ ...pin, variant: FALCON_VARIANT.FALCON_512 })).toThrow('Falcon-512 is disabled');
+    expect(() => falconSignatureSize(FALCON_VARIANT.FALCON_512)).toThrow('Falcon-512 is disabled');
   });
 
-  it.each(Object.values(FALCON_VARIANT))('restores offline keys and old backups with variant %s', async variant => {
-    const key = FalconKey.generate({ networkName: 'kal_proto', variant });
+  it('restores offline Falcon-1024 keys and old backups (rejects Falcon-512)', async () => {
+    const key = FalconKey.generate({ networkName: 'kal_proto' });
+    expect(key.variant).toBe(FALCON_VARIANT.FALCON_1024);
     const backup = key.exportBackup();
     expect(backup.version).toBe(2);
     expect(backup).not.toHaveProperty('genesisHash');
@@ -72,7 +82,7 @@ describe('Falcon interoperability', () => {
     const data = Uint8Array.of(4, 0, 7);
     expect(restored.walletAddress).toBe(key.walletAddress);
     expect(verifyFalconSignature(key.rawPublicKey, data, await restored.sign(data))).toBe(true);
-    const old = FalconWallet.generate({ ...pin, variant }).exportBackup();
+    const old = FalconWallet.generate({ ...pin }).exportBackup();
     for (const genesisHash of ['11'.repeat(32), '22'.repeat(32)]) {
       const migrated = FalconKey.restore({ ...old, genesisHash });
       expect(migrated.walletAddress).toBe(old.walletAddress);
@@ -80,18 +90,21 @@ describe('Falcon interoperability', () => {
       expect(verifyFalconSignature(migrated.rawPublicKey, data, await migrated.sign(data))).toBe(true);
     }
     expect(() => FalconKey.restore({ ...backup, walletAddress: old.walletAddress })).toThrow('address');
+    expect(() => FalconKey.generate({ networkName: 'kal_proto', variant: FALCON_VARIANT.FALCON_512 })).toThrow('Falcon-512 is disabled');
   });
 
-  it('preserves leading zeroes and rejects unsupported widths, padding, key headers and hash IDs', () => {
+  it('preserves leading zeroes and rejects unsupported widths, padding, key headers, Falcon-512 and hash IDs', () => {
     expect(decodeWalletAddress('1'.repeat(32))).toEqual(new Uint8Array(32));
     expect(isWalletAddress('1'.repeat(31))).toBe(false);
     const wide = new Uint8Array(1126);
     wide[1125] = 1;
     expect(isWalletAddress(bs58.encode(wide))).toBe(false);
     expect(() => deriveFalconAddress(new Uint8Array(897))).toThrow('header');
-    const malformed = bytes(vectors.single_wallets[0]!.raw_public_key);
+    const falcon512Key = bytes(vectors.single_wallets[0]!.raw_public_key);
+    expect(() => deriveFalconAddress(falcon512Key)).toThrow('Falcon-512 is disabled');
+    const malformed = bytes(vectors.single_wallets[1]!.raw_public_key);
     malformed[1] = malformed[2] = 0xff;
     expect(() => deriveFalconAddress(malformed)).toThrow('coefficient');
-    expect(() => deriveFalconAddress(bytes(vectors.single_wallets[0]!.raw_public_key), 0)).toThrow('hash');
+    expect(() => deriveFalconAddress(bytes(vectors.single_wallets[1]!.raw_public_key), 0)).toThrow('hash');
   });
 });

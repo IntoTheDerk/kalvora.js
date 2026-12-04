@@ -46,16 +46,15 @@ describe('registered Falcon class policies', () => {
       { classIds: [1, 2], patterns: [[{ classId: 1, required: 2 }]] }
     ];
     for (const policy of malformed) expect(() => selectMultisigWitnessSlots(policy, [])).toThrow();
-    expect(multisigFeeProofSlots(treasury, [1, 2, 2])).toEqual([1, 2]);
+    expect(multisigFeeProofSlots(treasury, [2, 2, 2])).toEqual([1, 2]);
     const tradeoff = { classIds: [1, 1, 2, 2, 2], patterns: [[{ classId: 1, required: 2 }], [{ classId: 2, required: 3 }]] };
-    const upper = multisigFeeProofSlots(tradeoff, [2, 2, 1, 1, 1]);
-    expect(upper.length).toBe(3);
-    expect(upper).toEqual(expect.arrayContaining([0, 1]));
+    const upper = multisigFeeProofSlots(tradeoff, [2, 2, 2, 2, 2]);
+    expect(upper).toEqual([2, 3, 4]);
     expect(() => multisigFeeProofSlots(treasury, [1])).toThrow();
     const singleOrPair = { classIds: [1, 2, 2], patterns: [[{ classId: 1, required: 1 }], [{ classId: 2, required: 2 }]] };
     expect(selectMultisigWitnessSlots(singleOrPair, [0, 1, 2], true)).toEqual([1, 2]);
     expect(selectMultisigWitnessSlots(singleOrPair, [0, 1], true)).toBeNull();
-    expect(multisigFeeProofSlots(singleOrPair, [1, 2, 1], true)).toEqual([1, 2]);
+    expect(multisigFeeProofSlots(singleOrPair, [2, 2, 2], true)).toEqual([1, 2]);
   });
 
   it('keeps classes with reordered participant keys and cryptographically validates both signing paths', async () => {

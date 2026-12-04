@@ -303,7 +303,7 @@ export async function sendValidatorRegistrationTXN(txn: ValidatorRegistration, g
   if (grpcConfig.transactionContext) assertTransactionContext(signed, grpcConfig.transactionContext);
   if (grpcConfig.transactionContext || base.publicKey?.walletAddress || signed.validator?.publicKey?.walletAddress || signed.generatedPublicKey?.walletAddress) {
     checkAssignment(signed);
-    if (signed.register && signed.generatedSignature.length !== 666 && signed.generatedSignature.length !== 1280) throw new Error('Expected a padded operational signature');
+    if (signed.register && signed.generatedSignature.length !== 1280) throw new Error('Expected a padded Falcon-1024 operational signature');
     assertRegisteredSubmission(signed);
   }
   await createClient(ValidatorService, grpcConfig).validatorRegistration(signed);

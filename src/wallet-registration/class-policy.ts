@@ -72,8 +72,8 @@ export function selectMultisigWitnessSlots(policy: MultisigClassPolicy, availabl
 /** A conservative fee proof covering the largest eligible witness bytes and verification count. */
 export function multisigFeeProofSlots(policy: MultisigClassPolicy, variants: readonly (1 | 2)[], requireMultisig = false): number[] {
   validateClassPolicy(policy);
-  if (!Array.isArray(variants) || variants.length !== policy.classIds.length || !Array.from(variants).every(v => v === 1 || v === 2)) {
-    throw new Error('Supply one Falcon variant per member');
+  if (!Array.isArray(variants) || variants.length !== policy.classIds.length || !Array.from(variants).every(v => v === 2)) {
+    throw new Error('Supply Falcon-1024 (variant 2) per member');
   }
   // Witness + enclosing repeated field: both length prefixes are two bytes; slot zero is omitted on wire.
   const size = (slot: number) => {

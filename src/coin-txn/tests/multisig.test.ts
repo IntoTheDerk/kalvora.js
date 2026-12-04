@@ -27,15 +27,13 @@ const witnesses = vector.witnesses.map(w => ({ ...w, signature: Buffer.from(w.si
 const encoded = (coin: CoinTXN) => Buffer.from(toBinary(CoinTXNSchema, coin)).toString('base64');
 
 describe('detached native policy wallet Coin approvals', () => {
-  it('reconstructs archived signing bytes, verifies mixed-variant witnesses and finalizes the cross-language fixture', async () => {
+  it('reconstructs archived signing bytes, verifies Falcon-1024 witnesses, and rejects Falcon-512 witnesses', async () => {
     const prepared = prepareMultisigTransfer(wallet, terms);
     expect(encoded(prepared.transaction)).toBe(vector.unsigned);
     expect(Buffer.from(prepared.signingBytes).toString('base64')).toBe(vector.unsigned);
-    expect(witnesses.every(w => verifyMultisigTransferWitness(wallet, terms, w))).toBe(true);
-    const signed = await assembleMultisigTransfer(wallet, terms, [...witnesses].reverse());
-    expect(encoded(signed)).toBe(vector.signed);
-    expect(Buffer.from(signed.base!.hash!).toString('hex')).toBe(vector.transactionHash);
-    expect(signed.auth!.signature).toEqual([new Uint8Array()]);
+    expect(verifyMultisigTransferWitness(wallet, terms, witnesses[0]!)).toBe(true);
+    expect(verifyMultisigTransferWitness(wallet, terms, witnesses[1]!)).toBe(false);
+    await expect(assembleMultisigTransfer(wallet, terms, [...witnesses].reverse())).rejects.toThrow(/Invalid Falcon-1024 public key length/);
     expect(() => assertMultisigTransferCurrent(terms)).toThrow('ten-minute');
   });
 
@@ -54,7 +52,7 @@ describe('detached native policy wallet Coin approvals', () => {
     expect(verifyMultisigTransferWitness(wallet, terms, { ...w,publicKey:witnesses[1]!.publicKey })).toBe(false);
     await expect(assembleMultisigTransfer(wallet, terms, [w])).rejects.toThrow('policy pattern');
     await expect(assembleMultisigTransfer(wallet, terms, [w,w])).rejects.toThrow('Duplicate');
-    await expect(assembleMultisigTransfer(wallet, terms, [{ ...w,signature:new Uint8Array(666) }])).rejects.toThrow('Invalid');
+    await expect(assembleMultisigTransfer(wallet, terms, [{ ...w,signature:new Uint8Array(1280) }])).rejects.toThrow('Invalid');
   });
 
   it('signs on the selected member device and rejects expired terms, changed networks and late signing callbacks', async () => {
@@ -123,7 +121,7 @@ describe('detached native policy wallet Coin approvals', () => {
     expect(transaction.auth?.nonce).toEqual([0n, 4n]);
     expect(transaction.auth?.signature).toEqual([new Uint8Array(), new Uint8Array()]);
     expect(transaction.auth?.publicKey[1]?.witnesses.map(w => w.slot)).toEqual([0, 1]);
-    expect(quotedProofs).toEqual([[], [666, 666]]);
+    expect(quotedProofs).toEqual([[], [1280, 1280]]);
   });
 
   it('quotes only the finalized policy with its own next nonce, eligible fee witnesses and adequate balance', async () => {
@@ -150,7 +148,7 @@ describe('detached native policy wallet Coin approvals', () => {
         return { tokens: [{ ...token, authorized }] };
       },
       baseFee:request=>{
-        expect(request.publicKey!.witnesses.map(w=>w.signature.length).sort((a,b)=>a-b)).toEqual([666,1280]);
+        expect(request.publicKey!.witnesses.map(w=>w.signature.length).sort((a,b)=>a-b)).toEqual([1280,1280]);
         return { byteFee:'1000000000',keyFee:'1',newWalletFee:'100000000000' };
       },
       balance: request => {

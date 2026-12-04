@@ -1,7 +1,7 @@
 import bs58 from 'bs58';
 
 import { WalletHash, WalletRegistrationSchema, type FalconVariant, type WalletPolicy } from '../../proto/generated/txn_pb.js';
-import { deriveFalconAddress } from '../shared/crypto/falcon-address.js';
+import { deriveFalconAddress, falconVariantFromKey } from '../shared/crypto/falcon-address.js';
 import { buildStandardTransaction, type StandardTXNOptions } from '../shared/tx/standard.js';
 
 import { selectMultisigWitnessSlots } from './class-policy.js';
@@ -25,7 +25,9 @@ export async function buildWalletRegistration(input: WalletRegistrationInput, op
   }, input.policy.members.map((_, i) => i), true))) throw new Error('Registration expiresAt requires a qualifying multisig policy');
   const address = isPolicy ? derivePolicyAddress(input.policy, walletHash) : deriveFalconAddress(input.rawPublicKey, walletHash);
   if (isPolicy) validatePolicyMemberKeys(input.policy, input.memberKeys);
-  else if (input.variant !== (input.rawPublicKey[0] === 9 ? 1 : 2)) throw new Error('Falcon variant and public key disagree');
+  else if (input.variant !== 2 || falconVariantFromKey(input.rawPublicKey) !== 2) {
+    throw new Error('Falcon-1024 (variant 2) is required and must match the raw public key');
+  }
   return buildStandardTransaction({
     operation: 'buildWalletRegistration',
     schema: WalletRegistrationSchema,

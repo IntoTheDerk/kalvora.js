@@ -17,26 +17,29 @@ const keys = vectors.single_wallets.map(f => bs58.encode(Buffer.from(f.raw_publi
 const expectedAddress = 'AtQEPzALgcsSMSEJrsXXAjfiNxdfQYZdicqux3e4FQtp';
 
 describe('multisig room wallet', () => {
-  it('matches the Rust indexer for both join orders and recovers from the public slot list', () => {
-    const wallet = createMultisigWallet(keys, 2);
-    expect(wallet.address).toBe(expectedAddress);
-    expect(getMultisigMemberAddress(keys[0]!)).toBe('DDtuvqAtezkhfvGwDXhs4Km9nCERA7VX7HQtzaaoK2dR');
-    expect(createMultisigWallet([...keys].reverse(), 2)).toEqual(wallet);
-    expect(importMultisigWallet(wallet.memberAddresses, 2, expectedAddress)).toEqual(wallet);
-    expect(() => importMultisigWallet(wallet.memberAddresses, 1, expectedAddress)).toThrow('does not match');
-    expect(() => importMultisigWallet([...wallet.memberAddresses].reverse(), 2, expectedAddress)).toThrow('slot order');
-    expect(() => importMultisigWallet(['1'.repeat(45), '1'.repeat(44)], 2, expectedAddress)).toThrow('address');
+  it('rejects Falcon-512 member keys and creates Falcon-1024 multisig rooms order-independently', () => {
+    expect(() => createMultisigWallet(keys, 2)).toThrow(/Invalid Falcon-1024 public key length/);
+    const params = { networkName: 'kal_proto' as const, genesisHash: 'ab'.repeat(32) };
+    const w1 = FalconWallet.generate(params), w2 = FalconWallet.generate(params);
+    const l5Keys = [w1.publicKey, w2.publicKey] as const;
+    const wallet = createMultisigWallet(l5Keys, 2);
+    expect(getMultisigMemberAddress(w1.publicKey)).toBe(w1.walletAddress);
+    expect(createMultisigWallet([l5Keys[1], l5Keys[0]], 2)).toEqual(wallet);
+    expect(importMultisigWallet(wallet.memberAddresses, 2, wallet.address)).toEqual(wallet);
+    expect(() => importMultisigWallet(wallet.memberAddresses, 1, wallet.address)).toThrow('does not match');
+    expect(() => importMultisigWallet([...wallet.memberAddresses].reverse(), 2, wallet.address)).toThrow('slot order');
+    expect(() => importMultisigWallet(['1'.repeat(45), '1'.repeat(44)], 2, wallet.address)).toThrow('address');
   });
 
   it('refuses unusable member keys, repeated identities, and invalid thresholds', () => {
-    const bad = Buffer.from(vectors.single_wallets[0]!.raw_public_key, 'hex');
+    const bad = Buffer.from(vectors.single_wallets[1]!.raw_public_key, 'hex');
     bad[1] = bad[2] = 0xff;
     expect(() => createMultisigWallet(['A_1', keys[1]!], 2)).toThrow();
     expect(() => createMultisigWallet([bs58.encode(bad), keys[1]!], 1)).toThrow('coefficient');
-    expect(() => createMultisigWallet([keys[0]!, keys[0]!], 2)).toThrow('Duplicate');
-    for (const n of [0, -1, 1.5, 3, NaN]) expect(() => createMultisigWallet(keys, n)).toThrow('threshold');
-    expect(() => createMultisigWallet([keys[0]!], 1)).toThrow('members');
-    expect(() => createMultisigWallet(Array(65).fill(keys[0]), 1)).toThrow('members');
+    expect(() => createMultisigWallet([keys[1]!, keys[1]!], 2)).toThrow('Duplicate');
+    for (const n of [0, -1, 1.5, 3, NaN]) expect(() => createMultisigWallet([keys[1]!, FalconWallet.generate({ networkName: 'kal_proto', genesisHash: 'ab'.repeat(32) }).publicKey], n)).toThrow('threshold');
+    expect(() => createMultisigWallet([keys[1]!], 1)).toThrow('members');
+    expect(() => createMultisigWallet(Array(65).fill(keys[1]), 1)).toThrow('members');
   });
 
   it('retains the registration deadline and timestamp across a multi-day approval', async () => {
