@@ -56,7 +56,7 @@ or any signer you write.
 ## Install
 
 ```bash
-npm install --save-exact kalvora.js@0.0.2-alpha.1
+npm install --save-exact kalvora.js@0.0.2-alpha.2
 ```
 
 Use Node.js 20.19 or later for the SDK toolchain. Falcon signing requires a
@@ -76,7 +76,7 @@ development line; consumers without Solana packages need not add them.
 Before using the full root ESM API or the bridge examples, install the peers:
 
 ```bash
-npm install --save-exact kalvora.js@0.0.2-alpha.1 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+npm install --save-exact kalvora.js@0.0.2-alpha.2 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
 ```
 
 Existing root ESM consumers upgrading from automatic optional dependencies must
