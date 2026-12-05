@@ -68,14 +68,14 @@ npm pack
 From a sibling dev-client checkout, install the local archive for a temporary test.
 
 ```sh
-npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.2-alpha.1.tgz "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+npm install --no-save --package-lock=false ../kalvora.js/kalvora.js-0.0.2-alpha.2.tgz "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
 ```
 
 After npm publication, install the exact registry version and both Solana peers for the root ESM import used in this guide. Check the version and signing API, then run the client’s checks.
 
 ```sh
-npm install --save-exact kalvora.js@0.0.2-alpha.1 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
-node --input-type=module -e "import { VERSION, importSigningDraft } from 'kalvora.js'; if (VERSION !== '0.0.2-alpha.1' || typeof importSigningDraft !== 'function') throw Error('Unexpected SDK build')"
+npm install --save-exact kalvora.js@0.0.2-alpha.2 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
+node --input-type=module -e "import { VERSION, importSigningDraft } from 'kalvora.js'; if (VERSION !== '0.0.2-alpha.2' || typeof importSigningDraft !== 'function') throw Error('Unexpected SDK build')"
 npm run check
 ```
 

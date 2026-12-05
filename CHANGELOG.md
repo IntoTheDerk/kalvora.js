@@ -7,6 +7,15 @@ release may change APIs; pin an exact version.
 
 ## [Unreleased]
 
+## [0.0.2-alpha.2] — 2026-12-05
+
+### Changed
+
+- Falcon-1024 (NIST Security Level 5) is the only enabled Falcon variant.
+  Wallet creation, restoration, multisig members, signing and validator
+  operations reject Falcon-512 keys and signatures. Ed25519 and Ed448 wallets
+  are unchanged.
+
 ### Added
 
 - dApps can work with shared (multisig policy) wallets. A wallet may return a
