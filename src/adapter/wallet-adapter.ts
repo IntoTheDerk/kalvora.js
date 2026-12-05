@@ -41,6 +41,7 @@ import bs58 from 'bs58';
 import { generateAddressFromPublicKey } from '../shared/crypto/address-utils.js';
 
 import {
+  KALVORA_ACCOUNT_KINDS,
   KALVORA_ADAPTER_BROADCAST,
   KALVORA_ADAPTER_STORAGE_KEYS,
   KALVORA_DEEP_LINK_PARAMS,
@@ -50,11 +51,19 @@ import {
   KALVORA_PROVIDER_FLAG,
   KALVORA_PROVIDER_METHODS
 } from './constants.js';
+import {
+  isSharedWalletAddress,
+  parseSharedTransactionResponse,
+  type KalvoraAccountKind,
+  type TransactionRequestResult
+} from './shared-wallet.js';
 import { decodeFalconPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
 import {
   WalletSigner,
   DeepLinkSigner,
+  type CorrelatedSharedTransactionResult,
   type CorrelatedSignResult,
+  type CorrelatedTransactionResult,
   type KalvoraProvider
 } from './wallet-signer.js';
 
@@ -83,7 +92,7 @@ export interface WalletAdapterConfig {
 }
 
 /** Events emitted by the adapter */
-export type WalletAdapterEvent = 'connect' | 'disconnect' | 'error' | 'signResult' | 'signError';
+export type WalletAdapterEvent = 'connect' | 'disconnect' | 'error' | 'signResult' | 'signError' | 'transactionResult';
 type EventHandler = (...args: unknown[]) => void;
 
 /** Adapter connection state */
@@ -104,6 +113,13 @@ const PARAM_RESULT = KALVORA_DEEP_LINK_PARAMS.result;
 const PARAM_REQUEST_ID = KALVORA_DEEP_LINK_PARAMS.requestId;
 const PARAM_ERROR = KALVORA_DEEP_LINK_PARAMS.error;
 const PARAM_ADDRESS = KALVORA_DEEP_LINK_PARAMS.address;
+const PARAM_ACCOUNT_KIND = KALVORA_DEEP_LINK_PARAMS.accountKind;
+const PARAM_STATUS = KALVORA_DEEP_LINK_PARAMS.status;
+const SHARED = KALVORA_ACCOUNT_KINDS.shared;
+// Removed from callback URLs alongside the original result/requestId/error params.
+const SHARED_PARAMS = [
+  PARAM_ACCOUNT_KIND, PARAM_STATUS, KALVORA_DEEP_LINK_PARAMS.proposalId, KALVORA_DEEP_LINK_PARAMS.transactionHash
+];
 
 // BroadcastChannel for cross-tab result forwarding
 // When the wallet app redirects back (opening a new browser tab), the new tab
@@ -118,16 +134,29 @@ interface PendingConnectRequest {
   timestamp: number;
 }
 
-function firstProviderAccount(result: unknown): { publicKey: unknown; address: unknown } | undefined {
+interface ProviderAccount { publicKey: unknown; address: unknown; kind?: unknown }
+
+function firstProviderAccount(result: unknown): ProviderAccount | undefined {
   const response = result as { accounts?: unknown[]; addresses?: unknown[] } | undefined;
   const accounts = Array.isArray(result) ? result : response?.accounts;
   if (!Array.isArray(accounts) || !accounts.length) return undefined;
   const first = accounts[0];
-  if (first && typeof first === 'object') {
-    const account = first as { publicKey?: unknown; address?: unknown; walletAddress?: unknown };
-    return { publicKey: account.publicKey, address: account.walletAddress ?? account.address };
-  }
+  if (first && typeof first === 'object') return providerAccount(first);
   return { publicKey: first, address: response?.addresses?.[0] };
+}
+
+function providerAccount(value: object): ProviderAccount {
+  const account = value as { publicKey?: unknown; address?: unknown; walletAddress?: unknown; kind?: unknown };
+  return { publicKey: account.publicKey, address: account.walletAddress ?? account.address, kind: account.kind };
+}
+
+/** Returns the address of a valid shared account, null for a key account; throws on an invalid shared or unknown kind. */
+function sharedAccountAddress(account: ProviderAccount): string | null {
+  if (account.kind === undefined || account.kind === null || account.kind === KALVORA_ACCOUNT_KINDS.key) return null;
+  if (account.kind !== SHARED) throw new Error('Wallet returned an unknown account kind');
+  if (account.publicKey !== undefined && account.publicKey !== null) throw new Error('A shared wallet account has no public key');
+  if (!isSharedWalletAddress(account.address)) throw new Error('Wallet returned an invalid shared wallet address');
+  return account.address;
 }
 
 function isValidWalletPublicKey(publicKey: unknown): publicKey is string {
@@ -196,6 +225,7 @@ export class KalvoraWalletAdapter {
   private readonly _chainId: Uint8Array | undefined;
   private _broadcastChannel: BroadcastChannel | null = null;
   private _pendingSignResult: CorrelatedSignResult | null = null;
+  private _pendingTransactionResult: CorrelatedSharedTransactionResult | null = null;
 
   constructor(config?: WalletAdapterConfig) {
     this._chainId = config?.chainId?.slice();
@@ -227,8 +257,18 @@ export class KalvoraWalletAdapter {
   /** Whether the wallet is currently connected */
   get connected(): boolean { return this._state === 'connected'; }
 
-  /** Connected wallet's public key (null if disconnected) */
+  /** Connected wallet's public key (null if disconnected or for a shared wallet) */
   get publicKey(): string | null { return this._publicKey; }
+
+  /**
+   * `'key'` for a single-key account, `'shared'` for a shared (multisig policy)
+   * wallet, null if not connected. A shared wallet has no `publicKey` and no
+   * `signer`; use `requestTransaction`.
+   */
+  get accountKind(): KalvoraAccountKind | null {
+    if (this._state !== 'connected') return null;
+    return this._publicKey ? KALVORA_ACCOUNT_KINDS.key : SHARED;
+  }
 
   /** Connected wallet's display address (null if disconnected) */
   get address(): string | null { return this._address; }
@@ -261,6 +301,16 @@ export class KalvoraWalletAdapter {
   consumePendingSignResult(): CorrelatedSignResult | null {
     const result = this._pendingSignResult;
     this._pendingSignResult = null;
+    return result;
+  }
+
+  /**
+   * Consume a buffered shared-wallet answer from a deep-link redirect (also
+   * emitted as `transactionResult`). Returns null if there is none.
+   */
+  consumePendingTransactionResult(): CorrelatedSharedTransactionResult | null {
+    const result = this._pendingTransactionResult;
+    this._pendingTransactionResult = null;
     return result;
   }
 
@@ -322,11 +372,11 @@ export class KalvoraWalletAdapter {
    * Call `connectManual(publicKey)` to connect with a known public key
    * (view-only, signing requires deep-link round-trip).
    *
-   * @returns The connected public key
+   * @returns The connected public key, or the wallet address for a shared wallet
    */
   async connect(): Promise<string> {
-    if (this._state === 'connected' && this._publicKey) {
-      return this._publicKey;
+    if (this._state === 'connected' && (this._publicKey || this._address)) {
+      return (this._publicKey ?? this._address) as string;
     }
 
     this._state = 'connecting';
@@ -380,6 +430,36 @@ export class KalvoraWalletAdapter {
     this._emit('disconnect');
   }
 
+  // ── Transactions ─────────────────────────────────────────────────────
+
+  /**
+   * Ask the connected wallet to authorize transaction signing bytes (from
+   * `getTransactionSigningBytes`). Works for both account kinds:
+   *
+   * - key account: `{ kind: 'signature', signature }` (same as `signer.sign`)
+   * - shared wallet: `{ kind: 'proposed', proposalId, walletAddress }` when sent
+   *   to the other members for approval, or `{ kind: 'submitted', proposalId,
+   *   transactionHash, walletAddress }` when already assembled and submitted.
+   *
+   * In deep-link mode the page navigates away and this never resolves; the
+   * result arrives as `signResult` (key) or `transactionResult` (shared).
+   */
+  async requestTransaction(data: Uint8Array): Promise<TransactionRequestResult> {
+    const address = this._address;
+    if (this.accountKind === KALVORA_ACCOUNT_KINDS.key && this._signer) {
+      return { kind: 'signature', signature: await this._signer.sign(data) };
+    }
+    if (this.accountKind !== SHARED || !address) throw new Error('Wallet is not connected');
+    if (this._provider) {
+      const response = await this._provider.request(KALVORA_PROVIDER_METHODS.signTransaction, {
+        transaction: toBase64(data),
+        walletAddress: address
+      });
+      return parseSharedTransactionResponse(response, address);
+    }
+    return DeepLinkSigner.requestSharedTransaction(data, address, this._config.deepLinkUrl, this._getCallbackUrl());
+  }
+
   // ── Event Emitter ────────────────────────────────────────────────────
 
   /** Subscribe to adapter events */
@@ -416,6 +496,11 @@ export class KalvoraWalletAdapter {
       const result = await provider.request(KALVORA_PROVIDER_METHODS.requestAccounts, {});
       const account = firstProviderAccount(result);
       if (!account) throw new Error('No accounts returned from wallet');
+      const sharedAddress = sharedAccountAddress(account);
+      if (sharedAddress) {
+        this._connectShared(sharedAddress, 'embedded');
+        return sharedAddress;
+      }
       const { publicKey, address } = account;
       if (!isValidWalletPublicKey(publicKey)) {
         throw new Error('Wallet provider returned an invalid Kalvora public key');
@@ -520,9 +605,11 @@ export class KalvoraWalletAdapter {
     const result = url.searchParams.get(PARAM_RESULT);
     const requestId = url.searchParams.get(PARAM_REQUEST_ID);
     const error = url.searchParams.get(PARAM_ERROR);
+    const status = url.searchParams.get(PARAM_STATUS);
+    const accountKind = url.searchParams.get(PARAM_ACCOUNT_KIND);
 
     // No deep-link result params? Try restoring from persistence.
-    if (!result && !error) {
+    if (!result && !error && !status && !accountKind) {
       this._restoreConnection();
       return;
     }
@@ -533,14 +620,21 @@ export class KalvoraWalletAdapter {
     if (isSignCallback) {
       this._restoreConnection();
       try {
-        const signResult = DeepLinkSigner.checkSignResult(this._config.signTimeout);
+        const signResult = DeepLinkSigner.checkTransactionResult(this._config.signTimeout);
         if (signResult) {
-          this._pendingSignResult = signResult;
-          setTimeout(() => this._emit('signResult', signResult), 0);
+          this._deliverTransactionResult(signResult, true);
         } else if (requestId && result) {
           // A wallet may open the callback in a new tab. Forward the encoded
           // result; only the tab owning the exact pending request may consume it.
           this._broadcastMessage({ type: KALVORA_ADAPTER_BROADCAST.signResult, encodedResult: result, requestId });
+        } else if (requestId && status) {
+          this._broadcastMessage({
+            type: KALVORA_ADAPTER_BROADCAST.signResult,
+            status,
+            proposalId: url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.proposalId),
+            transactionHash: url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.transactionHash),
+            requestId
+          });
         } else if (requestId && error) {
           this._broadcastMessage({ type: KALVORA_ADAPTER_BROADCAST.signError, message: error, requestId });
         }
@@ -557,7 +651,12 @@ export class KalvoraWalletAdapter {
       // New-tab callbacks can only forward a correlated request identifier.
       // The initiating tab independently validates and consumes its pending
       // session record before accepting this message.
-      if (requestId && result) {
+      if (requestId && accountKind === SHARED && !result) {
+        const address = url.searchParams.get(PARAM_ADDRESS);
+        if (isSharedWalletAddress(address)) {
+          this._broadcastMessage({ type: KALVORA_ADAPTER_BROADCAST.connectResult, accountKind: SHARED, address, requestId });
+        }
+      } else if (requestId && result) {
         const forwardedPublicKey = result;
         if (isValidWalletPublicKey(forwardedPublicKey)) {
           const addressParam = url.searchParams.get(PARAM_ADDRESS);
@@ -583,6 +682,20 @@ export class KalvoraWalletAdapter {
     if (error) {
       const errObj = new Error(error);
       this._emit('error', errObj);
+      return;
+    }
+
+    if (accountKind !== null && accountKind !== KALVORA_ACCOUNT_KINDS.key) {
+      let sharedAddress: string;
+      try {
+        if (result) throw new Error('A shared wallet connect callback has no public key result');
+        sharedAddress = sharedAccountAddress({ kind: accountKind, publicKey: undefined, address: url.searchParams.get(PARAM_ADDRESS) }) as string;
+      } catch (err) {
+        this._emit('error', err);
+        return;
+      }
+      this._connectShared(sharedAddress, 'deeplink', false);
+      setTimeout(() => this._emitSharedConnect(), 0);
       return;
     }
 
@@ -621,6 +734,7 @@ export class KalvoraWalletAdapter {
     url.searchParams.delete(PARAM_REQUEST_ID);
     url.searchParams.delete(PARAM_ERROR);
     url.searchParams.delete(PARAM_ADDRESS);
+    for (const param of SHARED_PARAMS) url.searchParams.delete(param);
     window.history.replaceState({}, '', url.toString());
   }
 
@@ -633,7 +747,11 @@ export class KalvoraWalletAdapter {
 
   private _persistConnection(): void {
     try {
-      if (!this._publicKey) return;
+      if (!this._publicKey) {
+        if (this.accountKind !== SHARED) return;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ accountKind: SHARED, address: this._address, mode: this._connectionMode }));
+        return;
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         publicKey: this._publicKey,
         address: this._address,
@@ -654,9 +772,20 @@ export class KalvoraWalletAdapter {
     try {
       const stored = localStorage?.getItem(STORAGE_KEY);
       if (!stored) return;
-      const { publicKey, address, mode, chainId } = JSON.parse(stored) as {
-        publicKey: string; address?: string; mode: WalletConnectionMode; chainId?: string;
+      const { publicKey, address, mode, chainId, accountKind } = JSON.parse(stored) as {
+        publicKey: string; address?: string; mode: WalletConnectionMode; chainId?: string; accountKind?: string;
       };
+      if (accountKind === SHARED) {
+        if (!isSharedWalletAddress(address) || publicKey) {
+          localStorage.removeItem(STORAGE_KEY);
+          return;
+        }
+        const provider = this._detectProvider();
+        if (provider) this._setupProviderListeners(provider);
+        this._connectShared(address, provider ? 'embedded' : 'deeplink', false, provider);
+        this._emitSharedConnect();
+        return;
+      }
       if (chainId && (!this._chainId || bs58.encode(this._chainId) !== chainId)) return;
       if (!publicKey) return;
 
@@ -720,6 +849,13 @@ export class KalvoraWalletAdapter {
           if (this._state === 'connected') return;
 
           const { publicKey, address, requestId } = data;
+          if (data.accountKind === SHARED) {
+            if (!isSharedWalletAddress(address)
+              || typeof requestId !== 'string'
+              || !this._validatePendingConnectRequest(requestId, true)) return;
+            this._connectShared(address, 'deeplink');
+            return;
+          }
           if (!isValidWalletPublicKey(publicKey)
             || typeof requestId !== 'string'
             || !this._validatePendingConnectRequest(requestId, true)) return;
@@ -746,17 +882,19 @@ export class KalvoraWalletAdapter {
             || !this._validatePendingConnectRequest(requestId, true)) return;
           this._emit('error', new Error(message));
         } else if (data.type === KALVORA_ADAPTER_BROADCAST.signResult) {
-          const { encodedResult, requestId } = data;
-          if (typeof encodedResult !== 'string' || typeof requestId !== 'string') return;
+          const { encodedResult, requestId, status } = data;
+          const payload = typeof encodedResult === 'string'
+            ? encodedResult
+            : typeof status === 'string' ? { status, proposalId: data.proposalId, transactionHash: data.transactionHash } : null;
+          if (payload === null || typeof requestId !== 'string') return;
           try {
-            const signResult = DeepLinkSigner.consumeBroadcastResult(
-              encodedResult,
+            const signResult = DeepLinkSigner.consumeBroadcastTransactionResult(
+              payload,
               requestId,
               this._config.signTimeout
             );
             if (!signResult) return;
-            this._pendingSignResult = signResult;
-            this._emit('signResult', signResult);
+            this._deliverTransactionResult(signResult);
           } catch (err) {
             this._emit('signError', err);
           }
@@ -843,8 +981,20 @@ export class KalvoraWalletAdapter {
   private _setupProviderListeners(provider: KalvoraProvider): void {
     if (typeof provider.on !== 'function') return;
 
-    const select = (info: { publicKey?: unknown; address?: unknown }): boolean => {
+    const select = (info: ProviderAccount): boolean => {
       if (this._provider !== provider) return false;
+
+      let sharedAddress: string | null;
+      try {
+        sharedAddress = sharedAccountAddress(info);
+      } catch (err) {
+        this._emit('error', err);
+        return false;
+      }
+      if (sharedAddress) {
+        if (this.accountKind !== SHARED || this._address !== sharedAddress) this._connectShared(sharedAddress, 'embedded');
+        return true;
+      }
 
       // Don't emit if already connected to this exact key
       if (this._state === 'connected' && this._publicKey === info.publicKey && this._address === info.address) return true;
@@ -879,10 +1029,7 @@ export class KalvoraWalletAdapter {
       this._emit('disconnect');
     };
     provider.on('connect', (value: unknown) => {
-      if (value && typeof value === 'object') {
-        const account = value as { publicKey?: unknown; address?: unknown; walletAddress?: unknown };
-        select({ publicKey: account.publicKey, address: account.walletAddress ?? account.address });
-      }
+      if (value && typeof value === 'object') select(providerAccount(value));
     });
     provider.on('accountsChanged', (value: unknown) => {
       const account = firstProviderAccount(value);
@@ -908,7 +1055,32 @@ export class KalvoraWalletAdapter {
     url.searchParams.delete(PARAM_RESULT);
     url.searchParams.delete(PARAM_REQUEST_ID);
     url.searchParams.delete(PARAM_ERROR);
+    for (const param of SHARED_PARAMS) url.searchParams.delete(param);
     return url.toString();
+  }
+
+  /** Connect a shared (multisig policy) wallet: an address, no key and no signer. */
+  private _connectShared(address: string, mode: WalletConnectionMode, emit = true, provider = this._provider): void {
+    this._publicKey = null;
+    this._address = address;
+    this._signer = null;
+    this._provider = provider;
+    this._connectionMode = mode;
+    this._state = 'connected';
+    this._persistConnection();
+    if (emit) this._emitSharedConnect();
+  }
+
+  private _emitSharedConnect(): void {
+    this._emit('connect', { publicKey: null, address: this._address, mode: this._connectionMode, accountKind: SHARED });
+  }
+
+  /** Buffer a correlated result, then emit it (on the next tick during construction, before listeners attach). */
+  private _deliverTransactionResult(result: CorrelatedTransactionResult, defer = false): void {
+    if ('signature' in result) this._pendingSignResult = result;
+    else this._pendingTransactionResult = result;
+    const emit = () => this._emit('signature' in result ? 'signResult' : 'transactionResult', result);
+    if (defer) setTimeout(emit, 0); else emit();
   }
 
   private _generateRequestId(): string {
@@ -922,4 +1094,11 @@ export class KalvoraWalletAdapter {
       try { handler(...args); } catch { /* swallow listener errors */ }
     }
   }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }

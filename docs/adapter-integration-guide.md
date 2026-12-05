@@ -118,8 +118,59 @@ protocol and exported as constants, so you never need to hard-code them:
 | `KALVORA_PROVIDER_METHODS` | `requestAccounts`, `signTransaction`, `disconnect` request methods |
 | `KALVORA_DEEP_LINK_SCHEME` | URL scheme registered by wallet apps |
 | `KALVORA_DEFAULT_DEEP_LINK` | Default `deepLinkUrl` (the scheme followed by `://`) |
-| `KALVORA_DEEP_LINK_PARAMS` | Callback query parameters: `result`, `error`, `address`, `requestId` |
+| `KALVORA_DEEP_LINK_PARAMS` | Callback query parameters: `result`, `error`, `address`, `requestId`, and for shared wallets `accountKind`, `status`, `proposalId`, `transactionHash` |
+| `KALVORA_ACCOUNT_KINDS` | Account kinds: `key`, `shared` |
+| `KALVORA_TRANSACTION_RESULT_STATUS` | Shared-wallet transaction statuses: `proposed`, `submitted` |
 | `KALVORA_WC_NAMESPACE` / `KALVORA_WC_METHODS` | WalletConnect v2 namespace and methods |
+
+---
+
+## Shared (multisig policy) wallets
+
+A shared wallet has no single key. The wallet app turns a transaction request
+into a multisig proposal that the other members approve later, so it answers
+with the proposal instead of a signature. Key accounts are unchanged.
+
+**Wire protocol (wallet side)**
+
+| Step | Injected provider / WalletConnect | Deep link callback |
+| --- | --- | --- |
+| Connect | account `{ kind: 'shared', address }`, no `publicKey` | `zera_account_kind=shared` and `zera_address`, no `zera_result` |
+| `zera_signTransaction` sent for approval | `{ status: 'proposed', proposalId, walletAddress }` | `zera_status=proposed`, `zera_proposal_id` |
+| `zera_signTransaction` assembled and submitted | `{ status: 'submitted', proposalId, transactionHash, walletAddress }` | `zera_status=submitted`, `zera_proposal_id`, `zera_tx_hash` |
+
+`address`/`walletAddress` is the Base58 policy wallet address (32 bytes) and
+must equal the connected shared wallet. `proposalId` and `transactionHash` are
+64 lowercase hexadecimal characters; `transactionHash` is present only when
+submitted. Anything else is rejected. The request itself is the usual
+`zera_signTransaction` (`transaction`, `walletAddress`; deep link `sign` with
+`txn`, `walletAddress`, no `publicKey`).
+
+**dApp side**
+
+```typescript
+const adapter = new KalvoraWalletAdapter({ chainId });
+await adapter.connect();
+const bytes = getTransactionSigningBytes(txn, { chainId });
+const result = await adapter.requestTransaction(bytes);
+switch (result.kind) {
+  case "signature": /* key account: attach the signature as before */ break;
+  case "proposed":  /* waiting for the other members: result.proposalId */ break;
+  case "submitted": /* on its way: result.transactionHash */ break;
+}
+```
+
+`adapter.accountKind` is `'key'` or `'shared'`. A shared wallet has no
+`publicKey` and no `signer`; it is never wrapped as a `KalvoraSigner`. In
+deep-link mode the page navigates away and the answer arrives as the
+`transactionResult` event (or `consumePendingTransactionResult()`). Over
+WalletConnect, build a `WalletConnectSharedWallet(signClient, session,
+account.address, sessionChainId)` for an account with `kind: 'shared'`.
+
+If a shared wallet answers an existing signing path (`signer.sign`,
+`signAndFinalize`, `DeepLinkSigner.checkSignResult`), it throws
+`SharedWalletApprovalRequiredError` with the proposal in `error.result`, so
+code written for key accounts never treats a proposal as a signature.
 
 ---
 
@@ -144,7 +195,8 @@ const adapter = new KalvoraWalletAdapter(config?: WalletAdapterConfig);
 | Property     | Type                   | Description                                     |
 | ------------ | ---------------------- | ----------------------------------------------- |
 | `connected`  | `boolean`              | Whether wallet is connected                     |
-| `publicKey`  | `string \| null`       | Connected wallet's public key                   |
+| `publicKey`  | `string \| null`       | Connected wallet's public key (null for a shared wallet) |
+| `accountKind` | `'key' \| 'shared' \| null` | Kind of the connected account |
 | `address`    | `string \| null`       | Connected wallet's address (verified against the public key) |
 | `signer`     | `WalletSigner \| DeepLinkSigner \| null` | KalvoraSigner for use with `signAndFinalize` |
 | `state`      | `WalletAdapterState`   | `'disconnected' \| 'connecting' \| 'connected'` |
@@ -160,6 +212,8 @@ const adapter = new KalvoraWalletAdapter(config?: WalletAdapterConfig);
 | `disconnect()`        | Disconnect and clear state                               |
 | `on(event, handler)`  | Listen for `connect`, `disconnect`, `error`, `signResult`, `signError` |
 | `consumePendingSignResult()` | Take a sign result delivered before your listener was attached |
+| `requestTransaction(bytes)` | Signature (key) or proposal result (shared wallet); see "Shared wallets" |
+| `consumePendingTransactionResult()` | Take a shared-wallet deep-link result delivered before your listener was attached |
 | `off(event, handler)` | Remove event listener                                    |
 | `getDeepLink(url?)`   | Generate wallet deep link for the given URL              |
 

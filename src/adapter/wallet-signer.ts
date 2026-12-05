@@ -29,6 +29,13 @@ import {
   KALVORA_PROVIDER_FLAG,
   KALVORA_PROVIDER_METHODS
 } from './constants.js';
+import {
+  isSharedTransactionResponse,
+  isSharedWalletAddress,
+  parseSharedTransactionResponse,
+  SharedWalletApprovalRequiredError,
+  type SharedWalletTransactionResult
+} from './shared-wallet.js';
 import { decodeFalconPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
 
 
@@ -58,6 +65,19 @@ export interface CorrelatedSignResult {
   operation: 'sign' | 'sign-message';
   publicKey: string | null;
   walletAddress?: string;
+}
+
+/** A shared-wallet answer from an exact, live, one-use deep-link correlation. */
+export type CorrelatedSharedTransactionResult = SharedWalletTransactionResult & { requestId: string; operation: 'sign' };
+
+/** Any correlated deep-link transaction result: a signature or a shared-wallet answer. */
+export type CorrelatedTransactionResult = CorrelatedSignResult | CorrelatedSharedTransactionResult;
+
+/** Shared-wallet values from a deep-link callback (`KALVORA_DEEP_LINK_PARAMS` status, proposalId, transactionHash). */
+export interface SharedCallbackFields {
+  status: string;
+  proposalId?: unknown;
+  transactionHash?: unknown;
 }
 
 // ============================================================================
@@ -119,6 +139,11 @@ export class WalletSigner extends WalletSigningAccount implements KalvoraSigner 
       ...(this.walletAddress && { walletAddress: this.walletAddress })
     }) as { signedTransaction?: string; signature?: string } | string;
 
+    // A shared wallet answers with a proposal; never treat that as a signature.
+    if (isSharedTransactionResponse(result)) {
+      throw new SharedWalletApprovalRequiredError(parseSharedTransactionResponse(result));
+    }
+
     // The provider may return the signature directly or in an object
     let sigBase64: string;
     if (typeof result === 'string') {
@@ -156,6 +181,24 @@ interface PendingSignRequest {
   walletAddress?: string;
   message?: string;
   transaction?: string;
+  /** Set for a `requestSharedTransaction` request, which expects a shared-wallet answer. */
+  accountKind?: 'shared';
+}
+
+function formatDeepLink(deepLinkUrl: string, action: string, params: URLSearchParams): string {
+  const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+
+  if (isAndroid && deepLinkUrl.startsWith(KALVORA_DEFAULT_DEEP_LINK)) {
+    // Adding sdk_redirect_caller_package helps VisionHub bounce back to the same browser on Android
+    // Note: In Chrome, we can't reliably read the own package name without native code,
+    // but passing "com.android.chrome" as a best-effort default covers 90% of Android users.
+    if (!params.has('sdk_redirect_caller_package')) {
+      params.append('sdk_redirect_caller_package', 'com.android.chrome');
+    }
+    return `intent://${action}?${params.toString()}#Intent;scheme=${KALVORA_DEEP_LINK_SCHEME};package=com.visiondynamics.visionhub;end`;
+  }
+
+  return `${deepLinkUrl}${action}?${params.toString()}`;
 }
 
 function expectedSignatureLength(publicKey?: string): number | null {
@@ -226,19 +269,44 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
    * is often blocked. We must use the `intent://` fallback syntax for reliable routing.
    */
   private _formatDeepLink(action: string, params: URLSearchParams): string {
-    const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
-    
-    if (isAndroid && this.deepLinkUrl.startsWith(KALVORA_DEFAULT_DEEP_LINK)) {
-      // Adding sdk_redirect_caller_package helps VisionHub bounce back to the same browser on Android
-      // Note: In Chrome, we can't reliably read the own package name without native code,
-      // but passing "com.android.chrome" as a best-effort default covers 90% of Android users.
-      if (!params.has('sdk_redirect_caller_package')) {
-        params.append('sdk_redirect_caller_package', 'com.android.chrome');
-      }
-      return `intent://${action}?${params.toString()}#Intent;scheme=${KALVORA_DEEP_LINK_SCHEME};package=com.visiondynamics.visionhub;end`;
+    return formatDeepLink(this.deepLinkUrl, action, params);
+  }
+
+  /**
+   * Ask a shared (multisig policy) wallet to propose a transaction via a
+   * deep-link redirect. Shared wallets have no key, so this is not a signer
+   * method. The page navigates away; after the redirect back the adapter
+   * emits `transactionResult` with the proposal.
+   */
+  static async requestSharedTransaction(
+    data: Uint8Array,
+    walletAddress: string,
+    deepLinkUrl: string,
+    callbackUrl: string
+  ): Promise<never> {
+    if (typeof window === 'undefined') {
+      throw new Error('Deep-link signing requires a browser environment');
     }
-    
-    return `${this.deepLinkUrl}${action}?${params.toString()}`;
+    if (!isSharedWalletAddress(walletAddress)) throw new Error('Invalid shared wallet address');
+
+    const encoded = toBase64(data);
+    const requestId = `zr_sign_${crypto.randomUUID().replace(/-/g, '')}`;
+    try {
+      sessionStorage.setItem(SIGN_PENDING_KEY, JSON.stringify({
+        type: 'sign',
+        requestId,
+        transaction: encoded,
+        timestamp: Date.now(),
+        walletAddress,
+        accountKind: 'shared'
+      } satisfies PendingSignRequest));
+    } catch {
+      throw new Error('Deep-link signing requires sessionStorage to correlate the wallet callback');
+    }
+
+    const params = new URLSearchParams({ txn: encoded, callback: callbackUrl, requestId, walletAddress });
+    window.location.assign(formatDeepLink(deepLinkUrl, 'sign', params));
+    return new Promise(() => {});
   }
 
   /**
@@ -337,14 +405,30 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
    * @returns The signature bytes, or null if no pending sign result
    */
   static checkSignResult(maxAgeMs = DEFAULT_SIGN_REQUEST_TTL_MS): CorrelatedSignResult | null {
+    return requireSignature(this.checkTransactionResult(maxAgeMs));
+  }
+
+  /**
+   * Like `checkSignResult`, but also returns a shared wallet's proposal answer
+   * (`KALVORA_DEEP_LINK_PARAMS.status`, `proposalId`, `transactionHash`) for a
+   * request made with `requestSharedTransaction`.
+   */
+  static checkTransactionResult(maxAgeMs = DEFAULT_SIGN_REQUEST_TTL_MS): CorrelatedTransactionResult | null {
     if (typeof window === 'undefined') return null;
 
     const url = new URL(window.location.href);
     const sigBase64 = url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.result);
+    const status = url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.status);
     const requestId = url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.requestId);
     const error = url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.error);
 
-    if (!sigBase64 && !error) return null;
+    if (!sigBase64 && !status && !error) return null;
+    // Read before the URL is cleaned below.
+    const shared: SharedCallbackFields | null = status ? {
+      status,
+      proposalId: url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.proposalId),
+      transactionHash: url.searchParams.get(KALVORA_DEEP_LINK_PARAMS.transactionHash)
+    } : null;
 
     const pending = this._getPendingRequest(requestId, maxAgeMs);
     if (!pending) {
@@ -359,8 +443,9 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
     if (error) {
       throw new Error(error);
     }
+    if (sigBase64 && status) throw new Error('Wallet returned both a signature and a shared-wallet status');
 
-    return this._signatureResult(sigBase64 as string, pending);
+    return this._correlatedResult(shared ?? sigBase64 as string, pending);
   }
 
   /**
@@ -372,13 +457,33 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
     requestId: string,
     maxAgeMs = DEFAULT_SIGN_REQUEST_TTL_MS
   ): CorrelatedSignResult | null {
+    return requireSignature(this.consumeBroadcastTransactionResult(encodedSignature, requestId, maxAgeMs));
+  }
+
+  /** Like `consumeBroadcastResult`, but also accepts a forwarded shared-wallet answer. */
+  static consumeBroadcastTransactionResult(
+    payload: string | SharedCallbackFields,
+    requestId: string,
+    maxAgeMs = DEFAULT_SIGN_REQUEST_TTL_MS
+  ): CorrelatedTransactionResult | null {
     const pending = this._getPendingRequest(requestId, maxAgeMs);
     if (!pending) return null;
 
     // Claim the correlated response before parsing so even a malformed result
     // cannot be replayed against the same signing request.
     this._removePendingRequest();
-    return this._signatureResult(encodedSignature, pending);
+    return this._correlatedResult(payload, pending);
+  }
+
+  private static _correlatedResult(payload: string | SharedCallbackFields, pending: PendingSignRequest): CorrelatedTransactionResult {
+    if (typeof payload === 'string') {
+      if (pending.accountKind === 'shared') throw new Error('Shared wallet returned a signature instead of a proposal result');
+      return this._signatureResult(payload, pending);
+    }
+    // Deep-link callbacks carry no address; the answer belongs to the requesting wallet.
+    const result = parseSharedTransactionResponse({ ...payload, walletAddress: pending.walletAddress });
+    if (pending.accountKind !== 'shared') throw new SharedWalletApprovalRequiredError(result);
+    return { ...result, requestId: pending.requestId, operation: 'sign' };
   }
 
   private static _signatureResult(encodedSignature: string, pending: PendingSignRequest): CorrelatedSignResult {
@@ -451,6 +556,15 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
     url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.result);
     url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.requestId);
     url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.error);
+    url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.status);
+    url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.proposalId);
+    url.searchParams.delete(KALVORA_DEEP_LINK_PARAMS.transactionHash);
     window.history.replaceState({}, '', url.toString());
   }
+}
+
+/** Old signature-only paths fail loudly on a shared-wallet answer. */
+function requireSignature(result: CorrelatedTransactionResult | null): CorrelatedSignResult | null {
+  if (result && !('signature' in result)) throw new SharedWalletApprovalRequiredError(result);
+  return result;
 }
