@@ -42,7 +42,7 @@ describe('buildSmartContractInstantiateTXN', () => {
     });
     expect(txn.base?.chainId).toEqual(signer.chainId);
     expect(txn.base?.feeAmount).toBe('100');
-    expect(txn.base?.signature?.length).toBe(666);
+    expect(txn.base?.signature?.length).toBe(1280);
     expect(txn.allowances[0]?.allowedAmount).toBe('37');
   });
   it('builds an unsigned smart contract instantiate transaction', async () => {

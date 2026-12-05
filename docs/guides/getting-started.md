@@ -19,7 +19,7 @@ await protectedKeyStore.save(wallet.exportBackup());
 console.log(wallet.walletAddress); // share this Base58 receiving address
 ```
 
-The default is Falcon-512 with BLAKE3-256. Store the **unencrypted** backup in protected storage. Use `FalconKey.restore(savedBackup)` to reopen it. Each hash choice for a key produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Falcon wallet for fresh-genesis deposits.
+The default (and only enabled Falcon variant) is Falcon-1024 (NIST Security Level 5) with BLAKE3-256. Store the **unencrypted** backup in protected storage. Use `FalconKey.restore(savedBackup)` to reopen it. Each hash choice for a key produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Falcon-1024 wallet for fresh-genesis deposits.
 
 ## Fund and register
 

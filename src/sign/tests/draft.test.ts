@@ -146,7 +146,7 @@ describe('detached signing drafts', () => {
     const spoof = { publicKey: 'unverified', walletAddress: alice.address, sign: bob.sign.bind(bob) };
     await expect(signAndFinalize(registration(two), { ...real, members: [
       { slot: 0, signer: spoof }, real.members[1]!
-    ] }, context)).rejects.toThrow(/Falcon public key/);
+    ] }, context)).rejects.toThrow(/Falcon-1024 public key/);
     await expect(signCoinTXN(coin(false), [{ ...real, members: [
       real.members[0]!, { slot: 1, signer: { ...spoof, publicKey: bob.publicKey, walletAddress: bob.address, sign: alice.sign.bind(alice) } }
     ] }], context)).rejects.toThrow('invalid Falcon signature');

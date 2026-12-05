@@ -2,7 +2,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { shake256 } from '@noble/hashes/sha3.js';
 import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { falcon512padded, falcon1024padded } from '@noble/post-quantum/falcon.js';
+import { falcon1024padded } from '@noble/post-quantum/falcon.js';
 import { mnemonicToSeedSync, validateMnemonic, wordlists } from 'bip39';
 import bs58 from 'bs58';
 
@@ -16,7 +16,9 @@ import type { KalvoraSigner } from '../sign/signer.js';
 export * from '../shared/crypto/falcon-address.js';
 
 function algorithm(variant: FalconVariant) {
-  if (variant === FALCON_VARIANT.FALCON_512) return falcon512padded;
+  if (variant === FALCON_VARIANT.FALCON_512) {
+    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
+  }
   if (variant === FALCON_VARIANT.FALCON_1024) return falcon1024padded;
   throw new Error('Unknown Falcon variant');
 }
@@ -63,7 +65,7 @@ function falconAccountSeed(seed: Uint8Array, options: FalconHDOptions, variant: 
     if (networkName === undefined) throw new Error('Falcon HD v1 recovery requires the original network');
     labels.push(networkName);
   }
-  labels.push(variant === FALCON_VARIANT.FALCON_512 ? 'Falcon-512' : 'Falcon-1024', String(accountIndex));
+  labels.push(variant === FALCON_VARIANT.FALCON_1024 ? 'Falcon-1024' : 'Falcon-512', String(accountIndex));
   let node = hmac(sha512, utf8ToBytes('Symmetric key seed'), seed);
   try {
     for (const label of labels) {
@@ -156,7 +158,7 @@ abstract class FalconSigner implements KalvoraSigner {
 export class FalconKey extends FalconSigner {
   /** Recover a numbered account from a 64-byte BIP39 seed. The caller retains ownership of the seed. */
   static fromSeed(seed: Uint8Array, options: FalconHDOptions = {}): FalconKey {
-    const { networkName = 'kal_main', variant = FALCON_VARIANT.FALCON_512, walletHash = WALLET_HASH.BLAKE3_256 } = options;
+    const { networkName = 'kal_main', variant = FALCON_VARIANT.FALCON_1024, walletHash = WALLET_HASH.BLAKE3_256 } = options;
     if (!Object.values<number>(WALLET_HASH).includes(walletHash)) throw new Error('Unknown wallet hash');
     const falcon = algorithm(variant);
     const accountSeed = falconAccountSeed(seed, options, variant);
@@ -183,7 +185,7 @@ export class FalconKey extends FalconSigner {
   }
 
   static generate(options: FalconKeyOptions): FalconKey {
-    return new FalconKey(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen());
+    return new FalconKey(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_1024).keygen());
   }
 
   static restore(backup: FalconKeyBackup | FalconWalletBackup): FalconKey {
@@ -208,7 +210,7 @@ export class FalconWallet extends FalconSigner {
   }
 
   static generate(options: FalconWalletOptions): FalconWallet {
-    return new FalconWallet(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_512).keygen());
+    return new FalconWallet(options, algorithm(options.variant ?? FALCON_VARIANT.FALCON_1024).keygen());
   }
 
   static restore(backup: FalconWalletBackup): FalconWallet {

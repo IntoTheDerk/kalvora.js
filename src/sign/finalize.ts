@@ -58,7 +58,7 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
   if (signer.chainId && (signer.chainId.length !== chainId.length || signer.chainId.some((v, i) => v !== chainId[i]))) {
     throw new Error('Signer chainId does not match the transaction');
   }
-  const raw = signer.rawPublicKey?.slice() ?? (signer.publicKey.length >= 897 ? decodeFalconPublicKey(signer.publicKey) : undefined);
+  const raw = signer.rawPublicKey?.slice() ?? (signer.publicKey.length >= 2400 ? decodeFalconPublicKey(signer.publicKey) : undefined);
   if (requireKey && !raw) throw new Error('A Falcon public key is required to verify this proof');
   const variant = raw ? falconVariantFromKey(raw) : signer.variant;
   if (signer.variant !== undefined && signer.variant !== variant) throw new Error('Signer variant does not match its Falcon key');
@@ -67,8 +67,8 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
     if (bs58.encode(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
   }
   const signature = (await signer.sign(bytes.slice())).slice();
-  if (variant === undefined ? signature.length !== 666 && signature.length !== 1280 : signature.length !== falconSignatureSize(variant)) {
-    throw new Error('Expected the padded Falcon signature for the selected variant');
+  if (variant === undefined ? signature.length !== 1280 : signature.length !== falconSignatureSize(variant)) {
+    throw new Error('Expected the padded Falcon-1024 signature');
   }
   if (raw && !verifyFalconSignature(raw, bytes, signature)) throw new Error('Signer returned an invalid Falcon signature');
   return signature;

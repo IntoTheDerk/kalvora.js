@@ -46,7 +46,7 @@ or any signer you write.
 
 | | |
 |---|---|
-| **Wallets** | Falcon-512 and Falcon-1024, independent address hash selection and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
+| **Wallets** | Falcon-1024 (NIST Security Level 5; Falcon-512 disabled), independent address hash selection and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
 | **Transactions** | Typed `build → sign → send` for every protocol transaction type: coin transfers, minting, contracts, items (NFT/SBT), governance proposals and votes, allowances, delegated voting, compliance, revoke, expense ratios, smart contracts and validator operations. |
 | **Queries** | `KalvoraQueryClient` for every client-facing read RPC (balances, nonces, contracts, fees, supply, blocks, proposals, smart-contract events), plus validator and guardian clients. Amounts are `bigint`s; failures are structured `KalvoraRpcError`s. |
 | **Workflows** | `KalvoraClient.submitAndWait`, offline and deterministic building, external signers, wallet adapters (injected provider, deep links, WalletConnect v2). |
@@ -112,7 +112,7 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 
 ### Fresh-genesis wallets
 
-The wallet-only entry point exports `FalconKey` for offline key generation and restoration, the two padded Falcon variants and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
+The wallet-only entry point exports `FalconKey` for offline key generation and restoration using padded Falcon-1024 (NIST Security Level 5; Falcon-512 is rejected) and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
 
 For mnemonic-based Falcon accounts, `FalconKey.fromMnemonic(phrase)` restores account 0 and `FalconKey.fromMnemonic(phrase, { accountIndex: 1 })` restores account 1. The default v2 profile derives the same key and selected address across Kalvora networks. Supply the deployment’s trusted chain context when signing. Wallets from the v1 Git preview require `scheme: FALCON_HD_V1` and their original network name. [Falcon HD account recovery](./docs/guides/falcon-hd.md)
 

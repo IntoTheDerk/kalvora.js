@@ -12,9 +12,11 @@ export const WALLET_HASH = {
 } as const;
 
 export function falconVariantFromKey(rawPublicKey: Uint8Array): FalconVariant {
-  const small = rawPublicKey.length === 897 && rawPublicKey[0] === 0x09;
+  if (rawPublicKey.length === 897 && rawPublicKey[0] === 0x09) {
+    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
+  }
   const large = rawPublicKey.length === 1793 && rawPublicKey[0] === 0x0a;
-  if (!small && !large) throw new Error('Invalid Falcon public key length or header');
+  if (!large) throw new Error('Invalid Falcon-1024 public key length or header');
   // Validator canonical_key(): MSB-first 14-bit coefficients must be in [0, 12289).
   let buffer = 0;
   let bits = 0;
@@ -26,11 +28,13 @@ export function falconVariantFromKey(rawPublicKey: Uint8Array): FalconVariant {
       if (((buffer >>> bits) & 0x3fff) >= 12289) throw new Error('Non-canonical Falcon public key coefficient');
     }
   }
-  return small ? FALCON_VARIANT.FALCON_512 : FALCON_VARIANT.FALCON_1024;
+  return FALCON_VARIANT.FALCON_1024;
 }
 
 export function falconSignatureSize(variant: FalconVariant): number {
-  if (variant === FALCON_VARIANT.FALCON_512) return 666;
+  if (variant === FALCON_VARIANT.FALCON_512) {
+    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
+  }
   if (variant === FALCON_VARIANT.FALCON_1024) return 1280;
   throw new Error('Unknown Falcon variant');
 }

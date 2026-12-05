@@ -14,7 +14,7 @@ const wallet = new Uint8Array(32).fill(5);
 
 function treasuryCoin() {
   const governance = { governanceAuth: authority };
-  const witnesses = [0, 1].map(slot => ({ slot, signature: new Uint8Array(666) }));
+  const witnesses = [0, 1].map(slot => ({ slot, signature: new Uint8Array(1280) }));
   return create(CoinTXNSchema, {
     base: { ...transactionContextFields(CoinTXNSchema.typeName, context), publicKey: governance, timestamp: issued, expiresAt: deadline },
     auth: { publicKey: [governance, { walletAddress: wallet, witnesses }], nonce: [0n, 2n], signature: [new Uint8Array(), new Uint8Array()] },
@@ -59,7 +59,7 @@ describe('first admission of co-signed governance actions', () => {
     const coin = treasuryCoin();
     coin.auth!.signature = [];
     expect(() => assertSubmissionTime(proposal(coin, option), context, deadline)).toThrow('one proof slot per authorization');
-    coin.auth!.signature = [new Uint8Array(666), new Uint8Array()];
+    coin.auth!.signature = [new Uint8Array(1280), new Uint8Array()];
     expect(() => assertSubmissionTime(proposal(coin, option), context, deadline)).toThrow(/proof/);
     coin.auth!.signature[0] = new Uint8Array();
     coin.base!.signature = new Uint8Array();
