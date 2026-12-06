@@ -62,7 +62,40 @@ export const KALVORA_DEEP_LINK_PARAMS = {
   /** Optional wallet address returned with a connect result. */
   address: 'zera_address', // wire value; fixed by the wallet protocol
   /** Echo of the request id the SDK generated, used for correlation. */
-  requestId: 'zera_request_id' // wire value; fixed by the wallet protocol
+  requestId: 'zera_request_id', // wire value; fixed by the wallet protocol
+  /** Connect: `KALVORA_ACCOUNT_KINDS.shared` for a shared wallet, sent with `address` and no `result`. */
+  accountKind: 'zera_account_kind', // wire value; fixed by the wallet protocol
+  /** Shared-wallet transaction: a `KALVORA_TRANSACTION_RESULT_STATUS` value, sent instead of `result`. */
+  status: 'zera_status', // wire value; fixed by the wallet protocol
+  /** Shared-wallet transaction: the multisig proposal id (64 lowercase hex characters). */
+  proposalId: 'zera_proposal_id', // wire value; fixed by the wallet protocol
+  /** Shared-wallet transaction: the submitted transaction hash (64 lowercase hex), only when submitted. */
+  transactionHash: 'zera_tx_hash' // wire value; fixed by the wallet protocol
+} as const;
+
+// ============================================================================
+// SHARED (MULTISIG POLICY) WALLETS
+// ============================================================================
+
+/**
+ * Account kinds a wallet may return when connecting. A `key` account has a
+ * Falcon public key and signs; a `shared` account is a multisig policy wallet
+ * identified only by its Base58 address, with no single key. Accounts without
+ * a `kind` are key accounts.
+ */
+export const KALVORA_ACCOUNT_KINDS = {
+  key: 'key', // wire value; fixed by the wallet protocol
+  shared: 'shared' // wire value; fixed by the wallet protocol
+} as const;
+
+/**
+ * Statuses a shared wallet returns from a sign-transaction request instead of
+ * a signature: `proposed` (sent to the other members for approval) or
+ * `submitted` (approved, assembled and sent to the network).
+ */
+export const KALVORA_TRANSACTION_RESULT_STATUS = {
+  proposed: 'proposed', // wire value; fixed by the wallet protocol
+  submitted: 'submitted' // wire value; fixed by the wallet protocol
 } as const;
 
 // ============================================================================

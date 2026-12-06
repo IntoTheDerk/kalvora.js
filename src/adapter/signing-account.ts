@@ -12,7 +12,7 @@ export interface ExternalSigningAccount {
 }
 
 export function decodeFalconPublicKey(publicKey: string): Uint8Array {
-  if (publicKey.length < 897 || publicKey.length > 2449) throw new Error('Invalid Falcon public key length');
+  if (publicKey.length < 2400 || publicKey.length > 2460) throw new Error('Invalid Falcon-1024 public key length');
   const raw = bs58.decode(publicKey);
   falconVariantFromKey(raw);
   return raw;

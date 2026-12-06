@@ -2,6 +2,8 @@
 
 This is a historical account of the November migration and its deployment-specific rehearsal. For current SDK setup, resolve the signing context from the selected network’s authenticated indexer. [Getting started](./guides/getting-started.md)
 
+The December v47 update adds an optional signed deadline and lets a client save a partially signed multisig transaction and resume it across sessions. [V47 SDK changes, dev-client steps and native verification](./guides/v47-multisig-expiry.md)
+
 The SDK can generate a Falcon wallet, register it, and spend seven kalvs from that address in the following block. The Linux validator accepted both SDK-generated protobuf messages and reproduced the resulting balance and nonce after replay and restart. **The live network rehearsal is deferred.**
 
 The original handoff targets validator `200030`, attestation protocol 33. The intended `kal_proto` rehearsal uses v35 (`200032`, Wasm preparation gas enabled). The three public SDK protobufs are byte-identical across the archived handoff and the local v35 source. The launch version is part of the signed genesis, so the rehearsal needs its own verified block-zero hash and operator assignment. [Original handoff](kalvora-js-protocol-handoff-2026-11-25/documents/howto/kalvora_js_protocol_handoff.md) · [Pull request and CI](https://github.com/IntoTheDerk/kalvora.js/pull/13)

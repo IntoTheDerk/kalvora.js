@@ -35,6 +35,7 @@ import { UniversalFeeCalculator, type FeeConfigHelper } from '../shared/fee-calc
 import { logger } from '../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../shared/tx/base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import { parseAddress, parseUint256 } from '../shared/tx/standard.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
 import { isValidContractId } from '../shared/utils/validation.js';
@@ -47,7 +48,7 @@ import { assertCollectionType, assertItemFeeAuthorized, assertItemHeldBy } from 
 // TYPES
 // ============================================================================
 
-export interface StandardItemTXNOptions {
+export interface StandardItemTXNOptions extends TransactionTimeOptions {
   /** Optional memo */
   memo?: string;
   /** Optional gRPC configuration */
@@ -63,8 +64,6 @@ export interface StandardItemTXNOptions {
   feeId?: string;
   /** Manual base fee amount in smallest units/parts */
   feeAmountParts?: string;
-  /** Transaction timestamp. Defaults to `new Date()`. */
-  timestamp?: Date;
 }
 
 export type ItemizedMintParameterInput = Pick<KeyValuePair, 'key' | 'value'>;
@@ -204,7 +203,6 @@ async function buildBaseForItemTXN(
     memo?: string;
     feeId?: string;
     feeAmountParts?: string;
-    timestamp?: Date;
   } = {
     publicKeyId: publicKeyBase58Identifier,
     nonce
@@ -212,9 +210,8 @@ async function buildBaseForItemTXN(
   if (options.memo) baseParams.memo = options.memo;
   if (options.feeId !== undefined) baseParams.feeId = options.feeId;
   if (options.feeAmountParts !== undefined) baseParams.feeAmountParts = options.feeAmountParts;
-  if (options.timestamp !== undefined) baseParams.timestamp = options.timestamp;
 
-  return buildStandardBaseTXN({ ...baseParams, ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }) }, operation.slice(5));
+  return buildStandardBaseTXN({ ...baseParams, ...transactionTimeOptions(options), ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }) }, operation.slice(5));
 }
 
 function buildFeeOptions<T extends ItemizedMintTXN | NFTTXN | BurnSBTTXN>(

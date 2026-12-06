@@ -2,7 +2,9 @@
 
 ## Offline Falcon keys
 
-Generate a Falcon key before creating or joining a shared wallet room. The default uses padded Falcon-512 with a BLAKE3-256 address. You can also select another supported variant and address hash.
+Generate a Falcon-1024 (NIST Security Level 5) key before creating or joining a shared wallet room. The default uses padded Falcon-1024 (`FALCON_VARIANT.FALCON_1024`) with a BLAKE3-256 address; Falcon-512 is disabled. You can select another supported address hash.
+
+For mnemonic recovery, use `FalconKey.fromMnemonic(phrase)` with an English BIP-39 phrase, or `FalconKey.fromSeed(seed64)` with its 64-byte seed. Both methods default to Falcon HD v2, account 0. Pass `{ accountIndex: 1 }` to derive the next account. Save the scheme, index, Falcon variant, address hash and expected address. In v2 the key and selected address are the same across networks. Each deployment tracks its own registration, balance and nonce. To restore the older v1 Git preview, pass `scheme: FALCON_HD_V1` and its original `networkName`. [Falcon HD specifications and recovery examples](../../docs/guides/falcon-hd.md)
 
 ```ts
 import { FalconKey, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
@@ -62,7 +64,7 @@ const slots = selectMultisigWitnessSlots(slotRules, availableSlots);
 
 Keep permanent slot, pattern and threshold order in the public backup and import. The shared address commits to each order. The returned numeric `threshold` gives the minimum total signatures in any pattern. Use `selectMultisigWitnessSlots` to determine whether the available slots satisfy a complete rule. `multisigFeeProofSlots` accepts one Falcon variant per permanent slot and returns a layout that covers the largest eligible signature bytes and verification count for a fee quote.
 
-The shared address pays its initial registration in native KAL with nonce 1. All signers use the same millisecond timestamp within the validator's ten-minute window and independently configure their trusted chain ID. The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
+The shared address pays its initial registration in native KAL with nonce 1. All signers review the same creation timestamp and independently configure their trusted chain ID. The default window is ten minutes. An eligible policy can set a signed deadline before its first signature on v47. [Multi-session registration and payments](../../docs/guides/v47-multisig-expiry.md) The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
 
 ## Legacy Ed25519 and Ed448 wallets
 

@@ -51,9 +51,9 @@ export const KALVORA_NETWORKS = {
 export type KalvoraNetworkName = keyof typeof KALVORA_NETWORKS;
 
 /** Pin a network to its operator-published final genesis hash. */
-export function pinNetwork(network: KalvoraNetworkName | KalvoraNetwork, name: ChainName, genesisHash: Uint8Array | string): KalvoraNetwork {
+export function pinNetwork(network: KalvoraNetworkName | KalvoraNetwork, name: ChainName, genesisHash: Uint8Array | string, validatorVersion?: number): KalvoraNetwork {
   const resolved = resolveNetwork(network);
-  const transactionContext = { chainId: deriveChainId(name, genesisHash) };
+  const transactionContext = { chainId: deriveChainId(name, genesisHash), ...(validatorVersion !== undefined && { validatorVersion }) };
   return { ...resolved, transactionContext, grpc: { ...resolved.grpc, transactionContext } };
 }
 

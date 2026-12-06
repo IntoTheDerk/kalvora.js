@@ -46,7 +46,7 @@ or any signer you write.
 
 | | |
 |---|---|
-| **Wallets** | Falcon-512 and Falcon-1024, independent address hash selection and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
+| **Wallets** | Falcon-1024 (NIST Security Level 5; Falcon-512 disabled), independent address hash selection and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
 | **Transactions** | Typed `build → sign → send` for every protocol transaction type: coin transfers, minting, contracts, items (NFT/SBT), governance proposals and votes, allowances, delegated voting, compliance, revoke, expense ratios, smart contracts and validator operations. |
 | **Queries** | `KalvoraQueryClient` for every client-facing read RPC (balances, nonces, contracts, fees, supply, blocks, proposals, smart-contract events), plus validator and guardian clients. Amounts are `bigint`s; failures are structured `KalvoraRpcError`s. |
 | **Workflows** | `KalvoraClient.submitAndWait`, offline and deterministic building, external signers, wallet adapters (injected provider, deep links, WalletConnect v2). |
@@ -56,7 +56,7 @@ or any signer you write.
 ## Install
 
 ```bash
-npm install kalvora.js
+npm install --save-exact kalvora.js@0.0.2-alpha.2
 ```
 
 Use Node.js 20.19 or later for the SDK toolchain. Falcon signing requires a
@@ -76,7 +76,7 @@ development line; consumers without Solana packages need not add them.
 Before using the full root ESM API or the bridge examples, install the peers:
 
 ```bash
-npm install kalvora.js @solana/web3.js@^1.98.4 @solana/spl-token@^0.4.14
+npm install --save-exact kalvora.js@0.0.2-alpha.2 "@solana/web3.js@^1.98.4" "@solana/spl-token@^0.4.14"
 ```
 
 Existing root ESM consumers upgrading from automatic optional dependencies must
@@ -112,7 +112,9 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 
 ### Fresh-genesis wallets
 
-The wallet-only entry point exports `FalconKey` for offline key generation and restoration, the two padded Falcon variants and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
+The wallet-only entry point exports `FalconKey` for offline key generation and restoration using padded Falcon-1024 (NIST Security Level 5; Falcon-512 is rejected) and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
+
+For mnemonic-based Falcon accounts, `FalconKey.fromMnemonic(phrase)` restores account 0 and `FalconKey.fromMnemonic(phrase, { accountIndex: 1 })` restores account 1. The default v2 profile derives the same key and selected address across Kalvora networks. Supply the deployment’s trusted chain context when signing. Wallets from the v1 Git preview require `scheme: FALCON_HD_V1` and their original network name. [Falcon HD account recovery](./docs/guides/falcon-hd.md)
 
 Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs/guides/hd-derivation.md). Generate and register a fresh Falcon address for the new genesis. See [wallet creation and backup](./src/wallet-creation/README.md).
 
@@ -237,8 +239,10 @@ strings shared with wallet apps are exported as constants
 | Guide | Covers |
 |-------|--------|
 | [Getting started](./docs/guides/getting-started.md) | Wallets, connecting, sending, external signers, errors |
-| [HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
+| [Falcon HD account recovery](./docs/guides/falcon-hd.md) | Default v2 derivation, v1 preview recovery, public test vectors and account discovery |
+| [Historical HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
 | [Transactions](./docs/guides/transactions.md) | Every transaction type, required permissions, shared options |
+| [V47 multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared payment once, collect proofs across sessions and reconcile the signed result |
 | [Contract IDs](./docs/guides/contract-ids.md) | Checksummed Base58 ids, genesis ids, deriving an id while creating a contract |
 | [Querying](./docs/guides/querying.md) | Query clients, blocks, results, events, guardian payloads, raw access |
 | [Proposals](./src/proposal/README.md) | Text proposals and proposals that execute a coin transfer |
@@ -255,7 +259,7 @@ function carries TSDoc. Generate the API reference with `npm run docs`
 | Import | Contents | Formats |
 |---|---|---|
 | `kalvora.js` | The full SDK: client, queries, wallets, signing, every transaction builder, adapters, use cases, raw protobuf bindings (`proto`) | ESM, CommonJS, React Native, types |
-| `kalvora.js/wallet` | Offline Falcon keys, address selection, signing, backup and restore, plus historical Ed mnemonic and HD derivation tools | ESM, types |
+| `kalvora.js/wallet` | Offline Falcon HD and random keys, address selection, signing, backup and restore, plus historical Ed derivation tools | ESM, types |
 | `kalvora.js/native` | Native client and governance operations, encoding, validation and fee calculation; no optional Solana bridge import | ESM, types |
 
 Every public API is exported from one of these entry points; deep imports

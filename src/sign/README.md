@@ -14,4 +14,6 @@ For a supported non-Coin type, include the sponsor in fee sizing, collect the ow
 
 For detached signing, `getTransactionSigningBytes` and `getSponsorSigningBytes` return the corresponding canonical protobuf bytes. Confirm the chain and intent independently on the signing device. Route validator assignments through the [two-role registration helpers](../validator-ops/README.md).
 
+For multi-day approvals, persist a prepared signing draft with its optional signed deadline. Import the same bytes to verify and attach each member proof. [V47 multisig deadlines and resumable signing](../../docs/guides/v47-multisig-expiry.md)
+
 The historical Ed helpers `signWithKey` and `signCoinTXNWithKeys` remain available for archived formats. Fresh-genesis transactions use registered signer paths.

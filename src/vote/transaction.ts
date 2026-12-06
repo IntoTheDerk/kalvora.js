@@ -17,6 +17,7 @@ import { UniversalFeeCalculator, type FeeConfigHelper } from '../shared/fee-calc
 import { logger } from '../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { buildStandardBaseTXN, getAddressAndNonce } from '../shared/tx/base.js';
+import { transactionTimeOptions, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import type { StandardTXNOptions } from '../shared/tx/standard.js';
 import { bytesEqual, hexToBytes } from '../shared/utils/byte-utils.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
@@ -31,7 +32,7 @@ import type { GRPCConfig } from '../types/index.js';
 /**
  * Options for building an unsigned GovernanceVote transaction.
  */
-export interface BuildVoteTXNOptions {
+export interface BuildVoteTXNOptions extends TransactionTimeOptions {
   proofLayout?: StandardTXNOptions['proofLayout'];
   /** Whether to support the proposal (for binary yes/no votes) */
   support?: boolean;
@@ -54,8 +55,6 @@ export interface BuildVoteTXNOptions {
   feeId?: string;
   /** Manual fee amount in parts */
   feeAmountParts?: string;
-  /** Deterministic timestamp override for reviewed transaction vectors */
-  timestamp?: Date;
 }
 
 /**
@@ -168,13 +167,11 @@ export async function buildVoteTXN(
     memo?: string;
     feeId?: string;
     feeAmountParts?: string;
-    timestamp?: Date;
   } = { publicKeyId: publicKeyBase58Identifier, nonce };
   if (options.memo) baseParams.memo = options.memo;
   if (feeId !== undefined) baseParams.feeId = feeId;
   if (feeAmountParts !== undefined) baseParams.feeAmountParts = feeAmountParts;
-  if (options.timestamp !== undefined) baseParams.timestamp = options.timestamp;
-  const base = buildStandardBaseTXN({ ...baseParams, ...(grpcConfig.transactionContext ? { context: grpcConfig.transactionContext } : {}) }, 'kal_txn.GovernanceVote');
+  const base = buildStandardBaseTXN({ ...baseParams, ...transactionTimeOptions(options), ...(grpcConfig.transactionContext ? { context: grpcConfig.transactionContext } : {}) }, 'kal_txn.GovernanceVote');
 
   const voteData: Record<string, unknown> = { base, contractId, proposalId: proposalBytes };
   if (hasSupport && options.support !== undefined) voteData.support = options.support;

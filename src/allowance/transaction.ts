@@ -26,6 +26,7 @@ import {
   type AllowanceTXN
 } from '../../proto/generated/txn_pb.js';
 import { generateAddressFromPublicKey } from '../shared/crypto/address-utils.js';
+import { transactionTimestamp } from '../shared/tx/expiry.js';
 import {
   buildStandardTransaction,
   parseAddress,
@@ -226,12 +227,8 @@ function buildAllowanceFields(input: AllowanceInput, options: StandardTXNOptions
     throw new Error('Provide only one of periodMonths or periodSeconds, not both');
   }
 
-  let startDate = input.startTime;
-  if (startDate === undefined) {
-    if (authorize) {
-      throw new Error('startTime is required when authorizing an allowance');
-    }
-    startDate = options.timestamp ?? new Date();
+  if (input.startTime === undefined && authorize) {
+    throw new Error('startTime is required when authorizing an allowance');
   }
 
   return {
@@ -243,7 +240,7 @@ function buildAllowanceFields(input: AllowanceInput, options: StandardTXNOptions
       : {}),
     ...(input.periodMonths !== undefined ? { periodMonths: parsePeriod(input.periodMonths, 'periodMonths') } : {}),
     ...(input.periodSeconds !== undefined ? { periodSeconds: parsePeriod(input.periodSeconds, 'periodSeconds') } : {}),
-    startTime: toTimestampInit(startDate, 'startTime'),
+    startTime: input.startTime === undefined ? transactionTimestamp(options.timestamp ?? new Date()) : toTimestampInit(input.startTime, 'startTime'),
     authorize
   };
 }

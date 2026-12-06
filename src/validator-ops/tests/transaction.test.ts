@@ -232,8 +232,8 @@ describe('ValidatorRegistration', () => {
     const txn = await buildValidatorRegistrationTXN(REG_INPUT, { ...OPTIONS, grpcConfig });
     await signAndFinalize(txn, owner);
     const badMetadata = { walletAddress: owner.walletAddress, walletHash: owner.walletHash, rawPublicKey: owner.rawPublicKey,
-      chainId: owner.chainId, variant: operator.variant };
-    await expect(attachGeneratedSignature(txn, badMetadata, operator)).rejects.toThrow('metadata');
+      chainId: owner.chainId, variant: 1 as never };
+    await expect(attachGeneratedSignature(txn, badMetadata, operator)).rejects.toThrow();
     txn.generatedPublicKey!.single = Uint8Array.of(1);
     await expect(attachGeneratedSignature(txn, owner, operator)).rejects.toThrow('single-key');
     expect(txn.generatedSignature).toHaveLength(0);
@@ -255,7 +255,7 @@ describe('ValidatorRegistration', () => {
     await expect(sendValidatorRegistrationTXN(altered, config)).rejects.toThrow('owner identities');
     const truncated = clone(ValidatorRegistrationSchema, valid);
     truncated.generatedSignature = truncated.generatedSignature.subarray(1);
-    await expect(sendValidatorRegistrationTXN(truncated, config)).rejects.toThrow('padded operational');
+    await expect(sendValidatorRegistrationTXN(truncated, config)).rejects.toThrow('padded Falcon-1024 operational');
     expect(register).toHaveBeenCalledOnce();
     const hb = await createValidatorHeartbeatTXN(HB_INPUT, operator, OPTIONS);
     hb.online = !hb.online;

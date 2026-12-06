@@ -122,8 +122,19 @@ export {
   KALVORA_PROVIDER_METHODS,
   KALVORA_DEEP_LINK_SCHEME,
   KALVORA_DEFAULT_DEEP_LINK,
-  KALVORA_DEEP_LINK_PARAMS
+  KALVORA_DEEP_LINK_PARAMS,
+  KALVORA_ACCOUNT_KINDS,
+  KALVORA_TRANSACTION_RESULT_STATUS
 } from './constants.js';
+
+export {
+  SharedWalletApprovalRequiredError,
+  type KalvoraAccountKind,
+  type KalvoraTransactionResultStatus,
+  type KalvoraSharedTransactionResponse,
+  type SharedWalletTransactionResult,
+  type TransactionRequestResult
+} from './shared-wallet.js';
 
 export {
   KalvoraWalletAdapter,
@@ -137,6 +148,9 @@ export {
   WalletSigner,
   DeepLinkSigner,
   type CorrelatedSignResult,
+  type CorrelatedSharedTransactionResult,
+  type CorrelatedTransactionResult,
+  type SharedCallbackFields,
   type KalvoraProvider
 } from './wallet-signer.js';
 
@@ -161,7 +175,8 @@ export {
   // Combined
   ALL_WC_REQUIRED_NAMESPACES,
   // Signer
-  WalletConnectSigner
+  WalletConnectSigner,
+  WalletConnectSharedWallet
 } from './walletconnect.js';
 
 export type {
@@ -169,6 +184,7 @@ export type {
   WCSession,
   KalvoraWCSignTransactionResult,
   KalvoraWCSignMessageResult,
-  KalvoraWCGetAccountsResult
+  KalvoraWCGetAccountsResult,
+  KalvoraWCSharedAccount
 } from './walletconnect.js';
 export type { ExternalSigningAccount } from './signing-account.js';

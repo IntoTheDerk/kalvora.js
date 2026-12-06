@@ -4,9 +4,12 @@ import { TRANSACTION_TYPE, type BaseTXN } from '../../proto/generated/txn_pb.js'
 export interface TransactionContext {
   /** The derived 32-byte wire ID, supplied as bytes or hexadecimal. */
   chainId: Uint8Array | string;
+  /** Trusted validator header version for this genesis, e.g. 200044 for v47. */
+  validatorVersion?: number;
 }
 
 let configuredChainId: Uint8Array | undefined;
+let configuredValidatorVersion: number | undefined;
 
 /**
  * Pin the target chain before building or signing transactions. There is no
@@ -16,6 +19,20 @@ let configuredChainId: Uint8Array | undefined;
  */
 export function configureTransactionContext(context: TransactionContext | undefined): void {
   configuredChainId = context === undefined ? undefined : parseChainId(context.chainId);
+  configuredValidatorVersion = context?.validatorVersion;
+}
+
+/** Only these validator versions accept signed multisig expiry (BaseTXN field 19). */
+export function supportsMultisigExpiry(context?: TransactionContext): boolean {
+  let version = context?.validatorVersion;
+  if (context === undefined) version = configuredValidatorVersion;
+  else {
+    const chainId = parseChainId(context.chainId);
+    if (version === undefined && configuredChainId?.every((byte, index) => byte === chainId[index])) {
+      version = configuredValidatorVersion;
+    }
+  }
+  return version === 200044 || version === 200045;
 }
 
 function parseChainId(value: TransactionContext['chainId']): Uint8Array {

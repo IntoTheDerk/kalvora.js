@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22)
+project(kalvora_sdk_multisig_interop LANGUAGES CXX)
+enable_testing()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(KAL_SOURCE_DIR "" CACHE PATH "Matching v47 validator source tree, including generated headers")
+set(KAL_TEST_LEDGER ON CACHE BOOL "" FORCE)
+add_subdirectory("${KAL_SOURCE_DIR}/tests/transactions" validator-tests EXCLUDE_FROM_ALL)
+add_executable(sdk-multisig-interop verify.cpp)
+target_include_directories(sdk-multisig-interop PRIVATE "${KAL_SOURCE_DIR}/tests/transactions")
+target_link_libraries(sdk-multisig-interop PRIVATE kal-transaction-node)
+
+set(KAL_SDK_FIXTURE_DIR "" CACHE PATH "Directory produced by scripts/export-multisig-expiry-interop.ts")
+if(KAL_SDK_FIXTURE_DIR)
+    add_test(NAME sdk-multisig-expiry-interop COMMAND sdk-multisig-interop "${KAL_SDK_FIXTURE_DIR}")
+    set_tests_properties(sdk-multisig-expiry-interop PROPERTIES TIMEOUT 120)
+endif()

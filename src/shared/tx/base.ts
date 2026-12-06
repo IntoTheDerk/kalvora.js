@@ -4,7 +4,6 @@
 
 import { protoInt64, create } from '@bufbuild/protobuf';
 
-import { TimestampSchema } from '../../../proto/generated/google/protobuf/timestamp_pb.js';
 import { BaseTXNSchema, PublicKeySchema } from '../../../proto/generated/txn_pb.js';
 import type { BaseTXN } from '../../../proto/generated/txn_pb.js';
 import { getNonce as fetchNonce } from '../../api/handler/nonce/service.js';
@@ -13,6 +12,8 @@ import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { transactionContextFields, type TransactionContext } from '../../sign/context.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { decodeWalletAddress } from '../crypto/falcon-address.js';
+
+import { buildTransactionTimes, type TransactionTimeOptions } from './expiry.js';
 
 /** Registered wallets use their selected address. Prefixed keys decode historical envelopes. */
 export function signerPublicKey(identity: string) {
@@ -27,13 +28,12 @@ export function signerPublicKey(identity: string) {
  * Build a standard BaseTXN (includes public key and nonce)
  */
 export function buildStandardBaseTXN(
-  params: {
+  params: TransactionTimeOptions & {
     publicKeyId: string;
     feeId?: string;
     feeAmountParts?: string;
     nonce: bigint;
     memo?: string;
-    timestamp?: Date;
     context?: TransactionContext;
   },
   transactionTypeName: string
@@ -45,30 +45,14 @@ export function buildStandardBaseTXN(
     throw new Error('Base fee must be provided and cannot be 0');
   }
 
-  const now = params.timestamp ?? new Date();
-  const timestampMilliseconds = now instanceof Date ? now.getTime() : Number.NaN;
-  const earliestProtobufTimestamp = Date.parse('0001-01-01T00:00:00.000Z');
-  const latestProtobufTimestamp = Date.parse('9999-12-31T23:59:59.999Z');
-  if (
-    !Number.isFinite(timestampMilliseconds) ||
-    timestampMilliseconds < earliestProtobufTimestamp ||
-    timestampMilliseconds > latestProtobufTimestamp
-  ) {
-    throw new Error('Base transaction timestamp must be a valid protobuf Date');
-  }
-  const timestampSeconds = Math.floor(timestampMilliseconds / 1000);
-  const timestamp = create(TimestampSchema, {
-    seconds: protoInt64.parse(timestampSeconds),
-    nanos: (timestampMilliseconds - timestampSeconds * 1000) * 1000000
-  });
-
   const publicKey = signerPublicKey(publicKeyId);
   if (publicKey.walletAddress && nonce <= 0n) throw new Error('A registered wallet needs a positive next nonce');
+  if (params.expiresAt !== undefined && !publicKey.walletAddress) throw new Error('expiresAt requires a registered multisig signer');
 
   const base: Record<string, unknown> = {
     ...transactionContextFields(transactionTypeName, params.context),
     publicKey,
-    timestamp,
+    ...buildTransactionTimes(params, params.context),
     feeAmount: String(finalFeeAmount),
     feeId: finalFeeId,
     nonce
