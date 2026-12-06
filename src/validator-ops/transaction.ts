@@ -204,6 +204,7 @@ export async function buildValidatorRegistrationTXN(
   input: ValidatorRegistrationInput, options: ValidatorOpsTXNOptions = {}
 ): Promise<ValidatorRegistration> {
   requireObject(input, 'buildValidatorRegistrationTXN: input object is required');
+  if (options.expiresAt !== undefined) throw new Error('Validator registration requires a single-key wallet and cannot carry expiresAt');
   const owner = requirePublicKeyId(input.publicKey, 'publicKey');
   const register = requireBoolean(input.register, 'register');
   const validator = buildValidatorRecord(input.validator, owner);
@@ -302,7 +303,7 @@ export async function sendValidatorRegistrationTXN(txn: ValidatorRegistration, g
   if (grpcConfig.transactionContext) assertTransactionContext(signed, grpcConfig.transactionContext);
   if (grpcConfig.transactionContext || base.publicKey?.walletAddress || signed.validator?.publicKey?.walletAddress || signed.generatedPublicKey?.walletAddress) {
     checkAssignment(signed);
-    if (signed.register && signed.generatedSignature.length !== 666 && signed.generatedSignature.length !== 1280) throw new Error('Expected a padded operational signature');
+    if (signed.register && signed.generatedSignature.length !== 1280) throw new Error('Expected a padded Falcon-1024 operational signature');
     assertRegisteredSubmission(signed);
   }
   await createClient(ValidatorService, grpcConfig).validatorRegistration(signed);
@@ -313,6 +314,7 @@ export async function buildValidatorHeartbeatTXN(
   input: ValidatorHeartbeatInput, options: ValidatorOpsTXNOptions = {}
 ): Promise<ValidatorHeartbeat> {
   requireObject(input, 'buildValidatorHeartbeatTXN: input object is required');
+  if (options.expiresAt !== undefined) throw new Error('Validator heartbeat requires a single-key wallet and cannot carry expiresAt');
   const operator = requirePublicKeyId(input.publicKey, 'publicKey');
   const owner = requirePublicKeyId(input.ownerAddress, 'ownerAddress');
   if (owner === operator) throw new Error('Owner and operator must use distinct wallets');

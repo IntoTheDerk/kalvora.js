@@ -23,6 +23,7 @@ import type {
   BurnSBTTXN,
   ProposalCancelTXN
 } from '../../../proto/generated/txn_pb.js';
+import { assertSubmissionTime } from '../../shared/tx/admission.js';
 import { assertTransactionContext, type TransactionContext } from '../../sign/context.js';
 import { assertRegisteredSubmission } from '../../sign/resources.js';
 import type { GRPCConfig } from '../../types/index.js';
@@ -152,6 +153,7 @@ class TransactionClientImpl implements TransactionClient {
     const hash = toHex(base.hash);
     if (this.transactionContext) assertTransactionContext(txn, this.transactionContext);
     if (this.transactionContext || base.publicKey?.walletAddress || typeName === 'kal_txn.WalletRegistration') assertRegisteredSubmission(txn);
+    assertSubmissionTime(txn, this.transactionContext);
 
     // All TXNService methods are unary with the same signature: (input) => Empty
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

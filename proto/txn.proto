@@ -328,6 +328,9 @@ message BaseTXN{
     bytes signature_domain = 16;
     bytes chain_id = 17;
     TRANSACTION_TYPE intended_type = 18;
+    // Optional inclusive UTC deadline signed by the multisig wallet members.
+    // When absent, the normal ten-minute timestamp window applies.
+    google.protobuf.Timestamp expires_at = 19;
 }
 //A third party (sponsor) that agrees to pay the fees for a txn the user already signed.
 //The sponsor signs the entire user-signed txn (user signature included) and provides their

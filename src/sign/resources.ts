@@ -9,6 +9,7 @@ import { isCanonicalContractId } from '../protocol/contract-id.js';
 import { isPaymentRecipientBytes } from '../shared/crypto/address-utils.js';
 import { isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
 import { createTransactionHash } from '../shared/crypto/signature-utils.js';
+import { bytesEqual } from '../shared/utils/byte-utils.js';
 
 const sponsorTypes = new Set([
   'GovernanceVote', 'GovernanceProposal', 'ProposalCancelTXN', 'WalletRegistration', 'DelegatedTXN',
@@ -30,7 +31,7 @@ function registeredAddress(key?: PublicKey): Uint8Array {
 }
 
 function padded(signature?: Uint8Array): boolean {
-  return signature?.length === 666 || signature?.length === 1280;
+  return signature?.length === 1280;
 }
 
 function checkKey(key: PublicKey, restricted: boolean): void {
@@ -58,20 +59,27 @@ function checkProof(key: PublicKey | undefined, signature: Uint8Array | undefine
   } else if (!padded(signature)) throw new Error('Missing padded Falcon proof');
 }
 
+/** A completed Coin retains one outer entry per input, including each governance or policy input. */
+export function assertCoinSubmissionProofs(coin: CoinTXN, governanceAuthority?: Uint8Array): void {
+  const base = coin.base;
+  if (!base || base.signature !== undefined || base.feePayer || base.publicKey?.witnesses.length) throw new Error('Coin proofs belong in authorization slots');
+  if (coin.outputTransfers.some(output => !isPaymentRecipientBytes(output.walletAddress))) throw new Error('Invalid Coin recipient wallet address');
+  const auth = coin.auth;
+  if (!auth || auth.signature.length !== auth.publicKey.length) throw new Error('Coin requires one proof slot per authorization');
+  auth.publicKey.forEach((key, i) => {
+    if (governanceAuthority && key.governanceAuth && bytesEqual(governanceAuthority, key.governanceAuth)) {
+      if (auth.signature[i]?.length || key.witnesses.length) throw new Error('Governance Coin input must have an empty proof slot');
+    } else checkProof(key, auth.signature[i]);
+  });
+}
+
 /** Verify the signed envelope before passing it to a fresh-genesis RPC. */
 export function assertRegisteredSubmission(txn: Message & { base?: BaseTXN }): void {
   const base = txn.base;
   if (!base?.hash || base.hash.length !== 32) throw new Error('Expected a signed 32-byte transaction hash');
   const owner = registeredAddress(base.publicKey);
   if (txn.$typeName === 'kal_txn.CoinTXN') {
-    if (base.signature !== undefined || base.feePayer || base.publicKey?.witnesses.length) throw new Error('Coin proofs belong in authorization slots');
-    const coin = txn as CoinTXN;
-    if (coin.outputTransfers.some(output => !isPaymentRecipientBytes(output.walletAddress))) {
-      throw new Error('Invalid Coin recipient wallet address');
-    }
-    const auth = coin.auth;
-    if (!auth || auth.signature.length !== auth.publicKey.length) throw new Error('Coin requires one proof slot per authorization');
-    auth.publicKey.forEach((key, i) => checkProof(key, auth.signature[i]));
+    assertCoinSubmissionProofs(txn as CoinTXN);
   } else {
     checkProof(base.publicKey, base.signature);
     if (base.publicKey?.witnesses.length && base.signature !== undefined) throw new Error('Policy base signature must be absent');

@@ -21,8 +21,6 @@
 import { protoInt64, create } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
-import { TimestampSchema } from '../../proto/generated/google/protobuf/timestamp_pb.js';
-import type { Timestamp } from '../../proto/generated/google/protobuf/timestamp_pb.js';
 import {
   CoinTXNSchema,
   InputTransfersSchema,
@@ -34,7 +32,6 @@ import type {
   CoinTXN,
   InputTransfers,
   OutputTransfers,
-  BaseTXN,
   TransferAuthentication,
   PublicKey
 } from '../../proto/generated/txn_pb.js';
@@ -44,12 +41,14 @@ import { UniversalFeeCalculator, type BaseFeeCalculationDetails, type FeeConfig,
 import { logger } from '../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { signerPublicKey } from '../shared/tx/base.js';
+import { buildTransactionTimes, type TransactionTimeOptions } from '../shared/tx/expiry.js';
 import { Decimal } from '../shared/utils/amount-utils.js';
 import { PROTONET_GRPC_CONFIG } from '../shared/utils/testing-defaults/index.js';
 import { getTokenInfo, type TokenInfo, normalizeContractId } from '../shared/utils/token-info.js';
 import { toSmallestUnits } from '../shared/utils/unified-amount-conversion.js';
 import { isValidContractId } from '../shared/utils/validation.js';
-import { transactionContextFields, type TransactionContext } from '../sign/context.js';
+import { proofLayoutForSigner } from '../sign/builder.js';
+import { transactionContextFields } from '../sign/context.js';
 import { signCoinTXN, signCoinTXNWithKeys } from '../sign/finalize.js';
 import type {
   AmountInput,
@@ -82,7 +81,7 @@ export interface CoinTXNBuildInput {
   nonce?: string | number | bigint;
 }
 
-export interface CoinTXNBuildOptions {
+export interface CoinTXNBuildOptions extends TransactionTimeOptions {
   safeSend?: boolean;
   /** Cached token metadata for an offline build with explicit nonces and fee caps. */
   tokenInfoMap?: Map<string, TokenInfo>;
@@ -151,6 +150,8 @@ async function processUnsignedInputs(
   const publicKeys: PublicKey[] = [];
   const inputTransfers: InputTransfers[] = [];
   const addresses: string[] = [];
+  const nonceDecimals = inputs.map(input => new Decimal(String(input.nonce ?? 0)));
+  const missing: { index: number; address: string }[] = [];
   let isAllowance = false;
 
   const allInputsHaveNonces = inputs.every(input => input.nonce !== undefined);
@@ -161,7 +162,7 @@ async function processUnsignedInputs(
     });
   }
 
-  for (const input of inputs) {
+  for (const [index, input] of inputs.entries()) {
     if (!input.publicKey && !input.allowanceAddress) {
       throw new Error(`Input ${inputs.indexOf(input)} is missing publicKey`);
     } else if (input.allowanceAddress) {
@@ -169,7 +170,10 @@ async function processUnsignedInputs(
     }
 
     let address = '';
-    if (input.publicKey) {
+    if (input.publicKey?.startsWith('gov_')) {
+      if (!isValidContractId(input.publicKey.slice(4))) throw new Error('Invalid governance treasury contract ID');
+      address = input.publicKey;
+    } else if (input.publicKey) {
       address = generateAddressFromPublicKey(input.publicKey);
     } else if (input.allowanceAddress) {
       address = input.allowanceAddress;
@@ -177,6 +181,7 @@ async function processUnsignedInputs(
       throw new Error(`Input ${inputs.indexOf(input)} is missing or using unsupported publicKey type`);
     }
     addresses.push(address);
+    if (input.nonce === undefined && !input.publicKey?.startsWith('gov_')) missing.push({ index, address });
   }
 
   if (isAllowance && (!inputs[0]?.publicKey || inputs[0].allowanceAddress ||
@@ -184,12 +189,13 @@ async function processUnsignedInputs(
     throw new Error('Allowance Coin requires a signing spender first, followed by allowance source addresses');
   }
 
-  let nonceDecimals: Decimal[];
-  if (allInputsHaveNonces) {
-    nonceDecimals = inputs.map(input => new Decimal(String(input.nonce)));
-  } else {
-    nonceDecimals = await getNonces(addresses, grpcConfig);
-    nonceDecimals = nonceDecimals.map((nonce, i) => inputs[i]?.nonce === undefined ? nonce : new Decimal(String(inputs[i]?.nonce)));
+  if (missing.length) {
+    const nonces = await getNonces(missing.map(entry => entry.address), grpcConfig);
+    for (const [i, entry] of missing.entries()) {
+      const nonce = nonces[i];
+      if (nonce === undefined) throw new Error('Missing Coin input nonce');
+      nonceDecimals[entry.index] = nonce;
+    }
   }
 
   let allowanceNonceDecimals: Decimal[] = [];
@@ -239,7 +245,8 @@ async function processUnsignedInputs(
   }
 
   const nonces = finalNonceDecimals.map(nonce => protoInt64.uParse(nonce.toString()));
-  if (publicKeys.some(key => key.walletAddress) && nonceDecimals.some(nonce => !nonce.isInteger() || nonce.lte(0))) {
+  if (publicKeys.some(key => key.walletAddress) && nonceDecimals.some((nonce, i) =>
+    !publicKeys[i]?.governanceAuth && (!nonce.isInteger() || nonce.lte(0)))) {
     throw new Error('Registered Coin authorizations and allowance sources require positive next nonces');
   }
 
@@ -273,28 +280,6 @@ function processOutputs(
     }
     return create(OutputTransfersSchema, data);
   });
-}
-
-function createBaseTransaction(baseFeeId: string = KALVORA_NATIVE_TOKEN, baseFee: AmountInput, baseMemo: string, context?: TransactionContext): BaseTXN {
-  if (!baseFee || baseFee === '0') {
-    throw new Error('Base fee must be provided and cannot be 0');
-  }
-
-  const now = new Date();
-  const timestamp = create(TimestampSchema, {
-    seconds: protoInt64.parse(Math.floor(now.getTime() / 1000)),
-    nanos: (now.getTime() % 1000) * 1000000
-  });
-
-  const baseData: { timestamp: Timestamp; feeAmount: string; feeId: string; memo?: string } = {
-    timestamp: timestamp,
-    feeAmount: String(baseFee),
-    feeId: baseFeeId
-  };
-  if (baseMemo && baseMemo.trim() !== '') {
-    baseData.memo = baseMemo;
-  }
-  return create(BaseTXNSchema, { ...baseData, ...transactionContextFields('kal_txn.CoinTXN', context) });
 }
 
 function createTransferAuth(
@@ -385,9 +370,23 @@ export async function buildCoinTXN(
   validateFeePercentages(inputTransfers);
 
   // Build unsigned transaction
-  const initialTxnBase = createBaseTransaction(normalizedFeeConfig.baseFeeId, '1', baseMemo, grpcConfig.transactionContext);
+  const initialTxnBase = create(BaseTXNSchema, {
+    ...transactionContextFields('kal_txn.CoinTXN', grpcConfig.transactionContext),
+    ...buildTransactionTimes(buildOptions, grpcConfig.transactionContext),
+    feeAmount: '1', feeId: normalizedFeeConfig.baseFeeId ?? KALVORA_NATIVE_TOKEN,
+    ...(baseMemo.trim() && { memo: baseMemo })
+  });
   const firstIdentity = inputs[0]?.publicKey;
-  if (publicKeys[0]?.walletAddress && firstIdentity) initialTxnBase.publicKey = signerPublicKey(firstIdentity);
+  const treasury = inputs.find(input => input.publicKey?.startsWith('gov_'))?.publicKey;
+  if (initialTxnBase.expiresAt && !publicKeys.some(key => key.walletAddress)) {
+    throw new Error('Coin expiresAt requires a registered multisig input');
+  }
+  if (treasury) {
+    if (allowanceAddresses || inputs.some(input => input.publicKey !== treasury && input.publicKey?.includes('_'))) {
+      throw new Error('A governance Coin requires a single treasury authority and registered wallet co-signers');
+    }
+    initialTxnBase.publicKey = signerPublicKey(treasury);
+  } else if (publicKeys[0]?.walletAddress && firstIdentity) initialTxnBase.publicKey = signerPublicKey(firstIdentity);
   if (buildOptions.safeSend !== undefined) {
     if (typeof buildOptions.safeSend !== 'boolean') throw new Error('safeSend must be a boolean');
     initialTxnBase.safeSend = buildOptions.safeSend;
@@ -449,10 +448,19 @@ export async function createCoinTXN(
     if (!address || input.allowanceAddress || (input.publicKey && input.publicKey !== address)) throw new Error('Coin input requires its selected signer address');
     return { ...input, publicKey: address };
   });
-  const coinTxn = await buildCoinTXN(buildInputs, outputs, contractId, feeConfig, baseMemo, grpcConfig, buildOptions);
   const authorizers = inputs.filter(input => !input.allowanceAddress);
+  if (!feeConfig.proofLayout?.coin && feeConfig.baseFeeParts === undefined && feeConfig.baseFee === undefined &&
+      authorizers.some(input => input.signer && 'policy' in input.signer)) {
+    const layouts = authorizers.map(input => input.signer ? proofLayoutForSigner(input.signer) :
+      input.publicKey?.startsWith('gov_') ? [] : undefined);
+    if (layouts.every(layout => layout !== undefined)) {
+      feeConfig = { ...feeConfig, proofLayout: { ...feeConfig.proofLayout, coin: layouts } };
+    }
+  }
+  const coinTxn = await buildCoinTXN(buildInputs, outputs, contractId, feeConfig, baseMemo, grpcConfig, buildOptions);
   if (authorizers.some(input => input.signer)) {
     return signCoinTXN(coinTxn, authorizers.map(input => {
+      if (input.publicKey?.startsWith('gov_') && !input.signer && !input.privateKey) return null;
       if (!input.signer) throw new Error('Supply a registered signer for each Coin authorization');
       return input.signer;
     }), grpcConfig.transactionContext);

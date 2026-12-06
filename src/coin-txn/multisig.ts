@@ -7,13 +7,16 @@ import { createQueryClient } from '../query/api-client.js';
 import { decodeWalletAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { UniversalFeeCalculator } from '../shared/fee-calculators/universal-fee-calculator.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
-import { parseUint256, parseUint64, toTimestampInit } from '../shared/tx/standard.js';
+import { assertTransactionTimeWindow, multisigTransactionTimes, timestampMilliseconds, transactionTimestamp,
+  type MultisigTimeTerms, type TransactionTimeOptions } from '../shared/tx/expiry.js';
+import { parseUint256, parseUint64 } from '../shared/tx/standard.js';
 import { bytesEqual } from '../shared/utils/byte-utils.js';
 import { transactionContextFields, type TransactionContext } from '../sign/context.js';
 import { getTransactionSigningBytes, signCoinTXN, singleProof } from '../sign/finalize.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 import type { GRPCConfig } from '../types/index.js';
 import { verifyFalconSignature } from '../wallet-creation/falcon.js';
+import { singletonPolicyClasses } from '../wallet-registration/class-policy.js';
 import { importMultisigWallet, multisigFeeProofSlots, selectMultisigWitnessSlots, type MultisigClassPolicy } from '../wallet-registration/multisig.js';
 import { validatePolicyMemberKeys } from '../wallet-registration/policy.js';
 
@@ -24,7 +27,7 @@ export interface MultisigTransferWallet {
   classPolicy?: MultisigClassPolicy;
 }
 
-export interface MultisigTransferTerms extends TransactionContext {
+export interface MultisigTransferTerms extends TransactionContext, MultisigTimeTerms {
   /** When supplied by a relay, the proposed source must match the locally selected wallet. */
   walletAddress?: string;
   recipient: string;
@@ -33,7 +36,6 @@ export interface MultisigTransferTerms extends TransactionContext {
   feeAmountParts: string;
   /** The registered policy wallet's next ledger nonce, as a canonical decimal uint64. */
   nonce: string;
-  timestampMs: number;
 }
 
 export interface MultisigTransferWitness {
@@ -57,31 +59,33 @@ function positiveDecimal(value: unknown, field: string) {
 }
 
 /** Call immediately before broadcasting a previously assembled payment. */
-export function assertMultisigTransferCurrent({ timestampMs }: Pick<MultisigTransferTerms, 'timestampMs'>): void {
-  if (!Number.isSafeInteger(timestampMs) || Math.abs(Date.now() - timestampMs) >= 600_000) {
-    throw new Error('Transfer timestamp is outside the ten-minute signing window');
-  }
+export function assertMultisigTransferCurrent(terms: MultisigTimeTerms & Partial<TransactionContext>): void {
+  const context = terms.chainId === undefined ? undefined : { chainId: terms.chainId, ...(terms.validatorVersion !== undefined && { validatorVersion: terms.validatorVersion }) };
+  assertTransactionTimeWindow(multisigTransactionTimes(terms, context), new Date(Date.now()), context);
 }
 
 /** Construct the single-input, single-output native payment reviewed by each participant. No RPCs. */
 export function prepareMultisigTransfer(wallet: MultisigTransferWallet, terms: MultisigTransferTerms) {
   const reviewed = reviewedWallet(wallet);
   if (terms.walletAddress !== undefined && terms.walletAddress !== reviewed.address) throw new Error('Transfer source differs from the reviewed wallet');
-  const context = transactionContextFields(CoinTXNSchema.typeName, { chainId: terms.chainId });
-  if (!Number.isSafeInteger(terms.timestampMs) || terms.timestampMs <= 0) throw new Error('Invalid transfer timestamp');
+  const context = transactionContextFields(CoinTXNSchema.typeName, terms);
+  const times = multisigTransactionTimes(terms, terms);
+  if (times.expiresAt && !selectMultisigWitnessSlots(slotRules(reviewed.policy), reviewed.policy.members.map((_, i) => i), true)) {
+    throw new Error('No multisig policy pattern can authorize expiresAt');
+  }
   const amount = positiveDecimal(terms.amountParts, 'transfer amount');
   const feeAmount = positiveDecimal(terms.feeAmountParts, 'fee cap');
   const nonce = parseUint64(positiveDecimal(terms.nonce, 'nonce'), 'nonce');
   const walletAddress = decodeWalletAddress(reviewed.address);
   const transaction = create(CoinTXNSchema, {
-    base: { ...context, publicKey: { walletAddress }, timestamp: toTimestampInit(new Date(terms.timestampMs)),
+    base: { ...context, publicKey: { walletAddress }, ...times,
       feeId: KALVORA_NATIVE_TOKEN, feeAmount },
     contractId: KALVORA_NATIVE_TOKEN,
     auth: { publicKey: [{ walletAddress }], nonce: [nonce] },
     inputTransfers: [{ amount, feePercent: 100000000, contractFeePercent: 100000000 }],
     outputTransfers: [{ walletAddress: decodeWalletAddress(terms.recipient), amount }]
   });
-  return { transaction, signingBytes: getTransactionSigningBytes(transaction, context), wallet: reviewed };
+  return { transaction, signingBytes: getTransactionSigningBytes(transaction, terms), wallet: reviewed };
 }
 
 function witnessIdentity(memberAddresses: readonly string[], witness: Pick<MultisigTransferWitness, 'slot' | 'publicKey'>) {
@@ -91,19 +95,25 @@ function witnessIdentity(memberAddresses: readonly string[], witness: Pick<Multi
   return { publicKey: witness.publicKey, rawPublicKey, walletAddress, walletHash: selectedWalletHash(rawPublicKey, walletAddress) };
 }
 
+function assertExpiryMember(policy: WalletPolicy, slot: number) {
+  const member = policy.members[slot];
+  if (!member) throw new Error('Missing policy member');
+  if (singletonPolicyClasses(slotRules(policy)).has(member.classId)) throw new Error('A singleton policy proof cannot authorize expiresAt');
+}
+
 /** Reconstruct the trusted wallet, chain, destination, cap and nonce before requesting a signature. */
 export async function signMultisigTransfer(wallet: MultisigTransferWallet, terms: MultisigTransferTerms, signer: KalvoraSigner): Promise<MultisigTransferWitness> {
   const { transaction, signingBytes, wallet: reviewed } = prepareMultisigTransfer(wallet, terms);
-  const timestampMs = terms.timestampMs;
-  assertMultisigTransferCurrent({ timestampMs });
   const publicKey = signer.publicKey;
   const slot = signer.walletAddress ? reviewed.memberAddresses.indexOf(signer.walletAddress) : -1;
   const identity = witnessIdentity(reviewed.memberAddresses, { slot, publicKey });
   const base = transaction.base;
   if (!base) throw new Error('Missing Coin base');
+  if (base.expiresAt) assertExpiryMember(reviewed.policy, slot);
+  assertTransactionTimeWindow(base, new Date(Date.now()), terms);
   const signature = await singleProof({ ...identity, ...(signer.chainId ? { chainId: signer.chainId } : {}), sign: bytes => signer.sign(bytes) },
     decodeWalletAddress(identity.walletAddress), signingBytes, base.chainId);
-  assertMultisigTransferCurrent({ timestampMs });
+  assertTransactionTimeWindow(base, new Date(Date.now()), terms);
   return { slot, publicKey, signature };
 }
 
@@ -112,6 +122,7 @@ export function verifyMultisigTransferWitness(wallet: MultisigTransferWallet, te
   try {
     const { signingBytes, wallet: reviewed } = prepareMultisigTransfer(wallet, terms);
     const { rawPublicKey } = witnessIdentity(reviewed.memberAddresses, witness);
+    if (terms.expiresAt !== undefined) assertExpiryMember(reviewed.policy, witness.slot);
     return verifyFalconSignature(rawPublicKey, signingBytes, witness.signature);
   } catch {
     return false;
@@ -133,19 +144,22 @@ export async function assembleMultisigTransfer(wallet: MultisigTransferWallet, t
     if (!verifyFalconSignature(identity.rawPublicKey, signingBytes, signature)) throw new Error('Invalid transfer witness signature');
     bySlot.set(witness.slot, { ...identity, sign: async () => signature });
   }
-  const selected = selectMultisigWitnessSlots(slotRules(reviewed.policy), [...bySlot.keys()]);
+  const selected = selectMultisigWitnessSlots(slotRules(reviewed.policy), [...bySlot.keys()], transaction.base?.expiresAt !== undefined);
   if (!selected) throw new Error('Transfer witnesses do not satisfy a policy pattern');
   const members = [...bySlot].filter(([slot]) => selected.includes(slot)).sort(([a], [b]) => a - b).map(([slot, signer]) => ({ slot, signer }));
-  return signCoinTXN(transaction, [{ policy: reviewed.policy, walletHash: WALLET_HASH.BLAKE3_256, members }], { chainId: terms.chainId });
+  return signCoinTXN(transaction, [{ policy: reviewed.policy, walletHash: WALLET_HASH.BLAKE3_256, members }], terms);
 }
 
 /** Read the finalized policy, policy nonce, member key variants and full native fee estimate via the caller's trusted RPC. */
 export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, recipient: string, amountParts: string,
-  config: GRPCConfig, timestampMs = Date.now()): Promise<MultisigTransferTerms> {
-  assertMultisigTransferCurrent({ timestampMs });
+  config: GRPCConfig, timing: number | TransactionTimeOptions = Date.now()): Promise<MultisigTransferTerms> {
   if (!config.transactionContext) throw new Error('A trusted transaction context is required');
   const chainId = transactionContextFields(CoinTXNSchema.typeName, config.transactionContext).chainId;
-  const initial = { chainId, recipient, amountParts, nonce: '1', feeAmountParts: '1', timestampMs };
+  const stamp = transactionTimestamp(typeof timing === 'number' ? new Date(timing) : timing.timestamp ?? new Date(Date.now()));
+  const initial = { ...config.transactionContext, chainId, recipient, amountParts, nonce: '1', feeAmountParts: '1',
+    ...(typeof timing !== 'number' && { timestamp: stamp }), timestampMs: typeof timing === 'number' ? timing : timestampMilliseconds(stamp),
+    ...(typeof timing !== 'number' && timing.expiresAt !== undefined && { expiresAt: transactionTimestamp(timing.expiresAt, 'expiresAt') }) };
+  assertMultisigTransferCurrent(initial);
   const { transaction, wallet: reviewed } = prepareMultisigTransfer(wallet, initial);
   const query = createQueryClient(config);
   const record = await query.getSigningWallet(reviewed.address);
@@ -161,10 +175,10 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   }));
   validatePolicyMemberKeys(reviewed.policy, keys);
   const variants = keys.map(key => {
-    if (key.variant !== 1 && key.variant !== 2) throw new Error('Invalid Falcon variant');
+    if (key.variant !== 2) throw new Error('Falcon-1024 (variant 2) is required');
     return key.variant;
   });
-  const layout = multisigFeeProofSlots(slotRules(reviewed.policy), variants).map(slot => {
+  const layout = multisigFeeProofSlots(slotRules(reviewed.policy), variants, initial.expiresAt !== undefined).map(slot => {
     const variant = variants[slot];
     if (variant === undefined) throw new Error('Missing fee proof slot');
     return { slot, variant };
@@ -191,6 +205,6 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
   const feeAmountParts = positiveDecimal(quoted.base?.feeAmount, 'quoted fee');
   const balance = await query.getBalanceOrZero(reviewed.address, KALVORA_NATIVE_TOKEN);
   if (balance.balance < BigInt(amountParts) + BigInt(feeAmountParts)) throw new Error('Insufficient native balance for amount and fees');
-  assertMultisigTransferCurrent({ timestampMs });
-  return { walletAddress: reviewed.address, chainId, recipient, amountParts, feeAmountParts, nonce: nonce.toString(), timestampMs };
+  assertMultisigTransferCurrent(initial);
+  return { ...initial, walletAddress: reviewed.address, feeAmountParts, nonce: nonce.toString() };
 }

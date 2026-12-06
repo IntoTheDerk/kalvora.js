@@ -37,5 +37,7 @@ export {
 } from './finalize.js';
 
 export { assertAuthenticationBudget } from './resources.js';
+export { createSigningDraft, importSigningDraft, type SigningDraft, type SigningDraftSnapshot,
+  type DraftPolicy, type DraftProofTarget, type DetachedTransactionProof } from './draft.js';
 
 export { configureTransactionContext, assertTransactionContext, type TransactionContext } from './context.js';

@@ -78,10 +78,13 @@ describe('registered transaction proofs', () => {
     const bytes = getTransactionSigningBytes(reg, context);
     for (const witness of reg.base.publicKey.witnesses) {
       const raw = Buffer.from(vectors.single_wallets[witness.slot]!.raw_public_key, 'hex');
-      expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(true);
+      if (vectors.single_wallets[witness.slot]!.variant === 'FALCON_512') {
+        expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(false);
+      } else {
+        expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(true);
+      }
     }
-    finalizeTransactionHash(reg, context);
-    expect(Buffer.from(toBinary(WalletRegistrationSchema, reg))).toEqual(wire);
+    expect(() => finalizeTransactionHash(reg, context)).toThrow('Invalid policy witness');
   });
 
   it('signs a mixed-variant policy registration, sponsored cap and first Coin payment', async () => {
@@ -99,14 +102,14 @@ describe('registered transaction proofs', () => {
       getTokenFeeInfo: () => ({ tokens: [token] }),
       baseFee: request => {
         expect(request.additionalSigner?.walletAddress).toEqual(bs58.decode(sponsor.walletAddress));
-        expect(request.publicKey?.witnesses.map(w => w.signature.length)).toEqual([666, 1280]);
+        expect(request.publicKey?.witnesses.map(w => w.signature.length)).toEqual([1280, 1280]);
         return { byteFee: '1000000000', keyFee: '1' };
       }
     }));
     const grpcConfig = { transactionContext: { chainId: alice.chainId }, transport };
     const registration = await buildWalletRegistration({ policy, memberKeys: members }, {
       nonce: 1, grpcConfig, overestimatePercent: 0,
-      proofLayout: { owner: [{ slot: 0, variant: 1 }, { slot: 1, variant: 2 }], sponsor: { address: sponsor.walletAddress, variant: 1, nonce: 5n } }
+      proofLayout: { owner: [{ slot: 0, variant: 2 }, { slot: 1, variant: 2 }], sponsor: { address: sponsor.walletAddress, variant: 2, nonce: 5n } }
     });
     await expect(signAndFinalize(registration, { ...owner, members: [owner.members[0]!] })).rejects.toThrow('satisfy');
     await signAndFinalize(registration, owner);
@@ -126,7 +129,7 @@ describe('registered transaction proofs', () => {
     { safeSend: false, tokenInfoMap: new Map([[token.contractId, token]]) });
     await signCoinTXN(coin, [owner, sponsor]);
     expect(coin.base?.safeSend).toBe(false);
-    expect(coin.auth?.signature.map(s => s.length)).toEqual([0, 666]);
+    expect(coin.auth?.signature.map(s => s.length)).toEqual([0, 1280]);
     expect(coin.inputTransfers.map(input => [input.amount, input.feePercent, input.contractFeePercent])).toEqual([
       ['7', 0, 100000000], ['0', 100000000, 0]
     ]);
