@@ -15,7 +15,7 @@ concurrency:
 jobs:
   validate:
     name: validate (node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +38,7 @@ jobs:
   attribution:
     name: no AI attribution
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, gcp-public]
     steps:
       - uses: actions/checkout@v4
         with:
