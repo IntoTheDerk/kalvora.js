@@ -1,7 +1,6 @@
 import type { Message } from '@bufbuild/protobuf';
 
 import type { BaseTXN } from '../../proto/generated/txn_pb.js';
-import type { SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import type { ProofLayout, SignerProofLayout } from '../shared/fee-calculators/proof-layout.js';
 import type { GRPCConfig } from '../types/index.js';
 
@@ -13,11 +12,11 @@ export type SigningKey = TransactionSigner | string;
 
 export function proofLayoutForSigner(key: SigningKey): SignerProofLayout | undefined {
   if (typeof key === 'string') return undefined;
-  if (!('policy' in key)) return (key.algorithm ?? key.variant) as SupportedKeyAlgorithm | undefined;
+  if (!('policy' in key)) return key.algorithm;
   return key.members.map(({ slot, signer }) => {
-    const algo = (signer.algorithm ?? signer.variant) as SupportedKeyAlgorithm | undefined;
+    const algo = signer.algorithm;
     if (algo === undefined) throw new Error('Policy fee quotes require the signing algorithm for each selected slot');
-    return { slot, ...(signer.variant !== undefined && { variant: signer.variant }), algorithm: algo };
+    return { slot, algorithm: algo };
   });
 }
 

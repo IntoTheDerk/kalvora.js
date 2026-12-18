@@ -24,12 +24,12 @@ import {
 import type { KeyAlgorithm, PublicKey } from '../../../proto/generated/txn_pb.js';
 import { PublicKeySchema, TRANSACTION_TYPE } from '../../../proto/generated/txn_pb.js';
 import { decodeBalanceNonceAddress } from '../../query/keys.js';
-import { decodeWalletAddress, isWalletAddressBytes } from '../../shared/crypto/falcon-address.js';
 import {
   isCanonicalPqcPublicKey,
   isSupportedKeyAlgorithm,
   type SupportedKeyAlgorithm
 } from '../../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, isWalletAddressBytes } from '../../shared/crypto/wallet-address.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { createClient } from '../client-factory.js';
 

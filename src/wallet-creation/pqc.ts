@@ -5,8 +5,7 @@ import { abytes, bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble
 import { mnemonicToSeedSync, validateMnemonic, wordlists } from 'bip39';
 import bs58 from 'bs58';
 
-import type { FalconVariant, WalletHash } from '../../proto/generated/txn_pb.js';
-import { FALCON_VARIANT, isValidWalletHash, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import type { WalletHash } from '../../proto/generated/txn_pb.js';
 import {
   getPqcPublicKey,
   isCanonicalPqcSecretKey,
@@ -19,6 +18,7 @@ import {
   signPqc,
   type SupportedKeyAlgorithm
 } from '../shared/crypto/pqc-algorithms.js';
+import { isValidWalletHash, WALLET_HASH } from '../shared/crypto/wallet-address.js';
 import {
   type ActivateWalletKeyInput,
   buildWalletMerkleTree,
@@ -238,7 +238,6 @@ export class PqcKey implements KalvoraSigner {
   readonly publicKey: string;
   readonly leafIndex: number;
   readonly networkName: PqcNetworkName;
-  readonly variant?: FalconVariant;
 
   readonly #rawPublicKey: Uint8Array;
   readonly #secretKey: Uint8Array;
@@ -258,11 +257,6 @@ export class PqcKey implements KalvoraSigner {
     this.leafIndex = params.leafIndex;
     this.#merkleProof = params.merkleProof.map(p => p.slice());
     this.publicKey = bs58.encode(this.#rawPublicKey);
-    if (params.algorithm === KEY_ALGORITHM.FN_DSA_512) {
-      this.variant = FALCON_VARIANT.FALCON_512;
-    } else if (params.algorithm === KEY_ALGORITHM.FN_DSA_1024) {
-      this.variant = FALCON_VARIANT.FALCON_1024;
-    }
   }
 
   /** @internal */

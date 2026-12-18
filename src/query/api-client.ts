@@ -85,12 +85,12 @@ import {
 } from '../grpc/api/validator-api-client.js';
 import { createClient } from '../grpc/client-factory.js';
 import { isKalvoraRpcError } from '../grpc/errors.js';
-import { decodeWalletAddress } from '../shared/crypto/falcon-address.js';
 import {
   isCanonicalPqcPublicKey,
   isSupportedKeyAlgorithm,
   type SupportedKeyAlgorithm
 } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../shared/crypto/wallet-address.js';
 import { signerPublicKey } from '../shared/tx/base.js';
 import { parseAddress, parseHash32, parseUint64, requireContractId, toTimestampInit } from '../shared/tx/standard.js';
 import { bytesEqual, bytesToHex } from '../shared/utils/byte-utils.js';

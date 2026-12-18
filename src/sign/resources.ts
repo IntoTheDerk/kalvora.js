@@ -9,7 +9,6 @@ import {
 import { getSchemaForTypeName } from '../adapter/serialization.js';
 import { isCanonicalContractId } from '../protocol/contract-id.js';
 import { isPaymentRecipientBytes } from '../shared/crypto/address-utils.js';
-import { isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
 import {
   isCanonicalPqcPublicKey,
   isCanonicalPqcSignature,
@@ -18,6 +17,7 @@ import {
   pqcCpuWeight
 } from '../shared/crypto/pqc-algorithms.js';
 import { createTransactionHash } from '../shared/crypto/signature-utils.js';
+import { isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 import {
   DIRECT_KEY_BINDING_NONCE_BYTES,
   isZeroMerkleRoot,

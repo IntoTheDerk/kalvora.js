@@ -216,6 +216,22 @@ describe('Multi-PQC signing, sponsorship, drafts, and resource budgets', () => {
     expect(finalized.base?.signatureAlgorithm).toBe(KEY_ALGORITHM.ML_DSA_87);
     expect(finalized.base?.feePayer?.signatureAlgorithm).toBe(KEY_ALGORITHM.FN_DSA_512);
     expect(() => assertRegisteredSubmission(finalized)).not.toThrow();
+
+    const saltedWallet = PqcWallet.generate({
+      algorithms: [KEY_ALGORITHM.FN_DSA_1024, KEY_ALGORITHM.ML_DSA_65]
+    });
+    const activate = await buildActivateWalletKey(saltedWallet.getActivationInput(KEY_ALGORITHM.ML_DSA_65), {
+      ...offline,
+      nonce: 2
+    });
+    const activateDraft = createSigningDraft(activate, { context });
+    const activateProof = await activateDraft.sign({}, saltedWallet.getKey(KEY_ALGORITHM.ML_DSA_65));
+    expect(activateProof.algorithm).toBe(KEY_ALGORITHM.ML_DSA_65);
+    activateDraft.attach(activateProof);
+    const resumedActivate = importSigningDraft(JSON.parse(JSON.stringify(activateDraft.export())), { context });
+    const finalizedActivate = resumedActivate.finalize();
+    expect(finalizedActivate.base?.signatureAlgorithm).toBe(KEY_ALGORITHM.ML_DSA_65);
+    expect(() => assertRegisteredSubmission(finalizedActivate)).not.toThrow();
   });
 
   it('enforces 512 KiB auth_bytes and 128 CPU verification weight budgets', () => {

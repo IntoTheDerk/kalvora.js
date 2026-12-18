@@ -1,29 +1,29 @@
 # Wallet Creation
 
-## Offline Falcon keys
+## Offline Multi-PQC keys
 
-Generate a Falcon-1024 (NIST Security Level 5) key before creating or joining a shared wallet room. The default uses padded Falcon-1024 (`FALCON_VARIANT.FALCON_1024`) with a BLAKE3-256 address; Falcon-512 is disabled. You can select another supported address hash.
+Generate a Multi-PQC key (`PqcKey`) or multi-algorithm Merkle wallet (`PqcWallet`) across any of the 9 supported schemes (`KEY_ALGORITHM.FN_DSA_512` .. `KEY_ALGORITHM.SLH_DSA_SHA2_256S`). The default uses padded `FN_DSA_1024` (`KEY_ALGORITHM.FN_DSA_1024`) with a `BLAKE3_256` Merkle address (`WALLET_HASH.BLAKE3_256`). You can select another supported address hash or combine 1..9 algorithms into one Merkle tree.
 
-For mnemonic recovery, use `FalconKey.fromMnemonic(phrase)` with an English BIP-39 phrase, or `FalconKey.fromSeed(seed64)` with its 64-byte seed. Both methods default to Falcon HD v2, account 0. Pass `{ accountIndex: 1 }` to derive the next account. Save the scheme, index, Falcon variant, address hash and expected address. In v2 the key and selected address are the same across networks. Each deployment tracks its own registration, balance and nonce. To restore the older v1 Git preview, pass `scheme: FALCON_HD_V1` and its original `networkName`. [Falcon HD specifications and recovery examples](../../docs/guides/falcon-hd.md)
+For mnemonic recovery, use `PqcKey.fromMnemonic(phrase, { algorithm })` or `PqcWallet.fromMnemonic(phrase, { algorithms })` with an English BIP-39 phrase, or `fromSeed(seed64)` with its 64-byte seed. Both methods use `MULTI_PQC_HD_V1` (`'Kalvora Multi-PQC HD v1'`), deriving both the algorithm keypair seed and its 32-byte `leafSalt` deterministically. Save the algorithm, `leafSalt`, `merkleRoot`, `accountIndex`, `walletHash`, and expected address. [Multi-PQC HD specifications and recovery examples](../../docs/guides/multi-pqc-hd.md)
 
 ```ts
-import { FalconKey, FALCON_VARIANT, WALLET_HASH } from 'kalvora.js/wallet';
+import { KEY_ALGORITHM, PqcKey, WALLET_HASH } from 'kalvora.js/wallet';
 
-const key = FalconKey.generate({
+const key = PqcKey.generate({
   networkName: 'kal_proto',
-  variant: FALCON_VARIANT.FALCON_1024,
+  algorithm: KEY_ALGORITHM.FN_DSA_1024,
   walletHash: WALLET_HASH.SHA3_512
 });
 await saveToProtectedStorage(key.exportBackup());
 ```
 
-The version 2 backup contains **unencrypted secret material**. Store it in the encrypted wallet profile. `FalconKey.restore(backup)` accepts both version 2 and existing version 1 `FalconWallet` backups. It derives the public key and verifies the recorded address using the selected hash. Key generation and signing require secure `crypto.getRandomValues`.
+The version 3 backup contains **unencrypted secret material**. Store it in the encrypted wallet profile. `PqcKey.restore(backup)` derives the public key, verifies the Merkle proof against `merkleRoot`, and verifies `walletAddress` using `walletHash`. Key generation and signing require secure `crypto.getRandomValues`.
 
-For a chain transaction, resolve the current wire context from the operator’s authenticated indexer and supply it to the builder and signer. An address can receive funds before registration. After registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when one key uses several hashes.
+For a chain transaction, resolve the current wire context from the operator’s authenticated indexer and supply it to the builder and signer. An address can receive funds before registration. After registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when a Merkle root uses several hashes.
 
 ## Shared wallets
 
-Exchange Base58 Falcon public keys. Each member uses their default BLAKE3-256 address and registers that single-key wallet before the group submits its shared policy. Creation sorts keys by raw member address with each key’s class assignment attached. A numeric threshold selects a single class and retains the original M-of-N address format.
+Exchange Base58 Multi-PQC single-key wallet addresses or public keys. Each member registers their wallet before the group submits its shared policy. Creation sorts keys by raw member address with each key’s class assignment attached. A numeric threshold selects a single class and retains the original M-of-N address format.
 
 ```ts
 import {
@@ -37,7 +37,7 @@ const terms = { chainId: trustedWireChainId, feeAmountParts: approvedKalvCap, ti
 const { transaction } = prepareMultisigRegistration(publicKeys, threshold, terms);
 
 // On each member's device after reviewing the shared wallet and the exact fee cap:
-const witness = await signMultisigRegistration(publicKeys, threshold, terms, localFalconSigner);
+const witness = await signMultisigRegistration(publicKeys, threshold, terms, localPqcSigner);
 
 // After collecting enough witnesses over those same terms:
 const signed = await assembleMultisigRegistration(publicKeys, threshold, terms, witnesses);
@@ -62,13 +62,13 @@ const recovered = importMultisigWallet(treasury.memberAddresses, slotRules, trea
 const slots = selectMultisigWitnessSlots(slotRules, availableSlots);
 ```
 
-Keep permanent slot, pattern and threshold order in the public backup and import. The shared address commits to each order. The returned numeric `threshold` gives the minimum total signatures in any pattern. Use `selectMultisigWitnessSlots` to determine whether the available slots satisfy a complete rule. `multisigFeeProofSlots` accepts one Falcon variant per permanent slot and returns a layout that covers the largest eligible signature bytes and verification count for a fee quote.
+Keep permanent slot, pattern and threshold order in the public backup and import. The shared address commits to each order. The returned numeric `threshold` gives the minimum total signatures in any pattern. Use `selectMultisigWitnessSlots` to determine whether the available slots satisfy a complete rule. `multisigFeeProofSlots` accepts one `KeyAlgorithm` per permanent slot and returns a layout that covers the largest eligible signature bytes and verification count for a fee quote.
 
 The shared address pays its initial registration in native KAL with nonce 1. All signers review the same creation timestamp and independently configure their trusted chain ID. The default window is ten minutes. An eligible policy can set a signed deadline before its first signature on v47. [Multi-session registration and payments](../../docs/guides/v47-multisig-expiry.md) The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
 
 ## Legacy Ed25519 and Ed448 wallets
 
-The HD and mnemonic APIs below restore earlier key formats. Existing holders need a fresh Falcon receiving address for the new genesis.
+The HD and mnemonic APIs below restore earlier key formats. Existing holders need a fresh Multi-PQC receiving address for the new genesis.
 
 ## What it does
 

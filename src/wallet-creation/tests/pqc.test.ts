@@ -63,11 +63,6 @@ describe('Multi-PQC HD, PqcKey, and PqcWallet', () => {
       expect(generated.address).toBe(generated.walletAddress);
       expect(generated.leafIndex).toBe(0);
       expect(generated.merkleProof).toHaveLength(0);
-      if (algo === KEY_ALGORITHM.FN_DSA_512 || algo === KEY_ALGORITHM.FN_DSA_1024) {
-        expect(generated.variant).toBe(algo);
-      } else {
-        expect(generated.variant).toBeUndefined();
-      }
 
       const backup = JSON.parse(JSON.stringify(generated.exportBackup()));
       expect(backup.version).toBe(3);

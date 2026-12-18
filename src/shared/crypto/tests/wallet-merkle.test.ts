@@ -4,7 +4,6 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 
 import { WalletRegistrationSchema } from '../../../../proto/generated/txn_pb.js';
-import { WALLET_HASH } from '../falcon-address.js';
 import {
   KEY_ALGORITHM,
   keygenPqc,
@@ -13,6 +12,7 @@ import {
   type SupportedKeyAlgorithm,
   verifyPqcSignature
 } from '../pqc-algorithms.js';
+import { WALLET_HASH } from '../wallet-address.js';
 import {
   buildWalletMerkleTree,
   computeDirectKeyBindingDigest,

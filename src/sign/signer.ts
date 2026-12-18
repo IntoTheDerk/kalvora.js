@@ -48,7 +48,6 @@ export interface KalvoraSigner {
   /** Registered single-key metadata for transaction signing and fee sizing. */
   readonly rawPublicKey?: Uint8Array;
   readonly algorithm?: SupportedKeyAlgorithm;
-  readonly variant?: import('../../proto/generated/txn_pb.js').FalconVariant;
   readonly walletHash?: import('../../proto/generated/txn_pb.js').WalletHash;
 
   /**

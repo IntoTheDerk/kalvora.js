@@ -40,8 +40,8 @@ import { create, protoInt64, type DescMessage, type MessageInitShape, type Messa
 import type { BaseTXN } from '../../../proto/generated/txn_pb.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { decodeRecipientAddress, isValidPublicKeyIdentifier } from '../crypto/address-utils.js';
-import { isWalletAddress } from '../crypto/falcon-address.js';
 import { isSupportedKeyAlgorithm, type SupportedKeyAlgorithm } from '../crypto/pqc-algorithms.js';
+import { isWalletAddress } from '../crypto/wallet-address.js';
 import {
   UniversalFeeCalculator,
   type FeeConfigHelper,

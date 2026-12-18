@@ -95,6 +95,8 @@ describe('package root exports', () => {
 
     for (const name of [
       'KEY_ALGORITHM', 'SUPPORTED_KEY_ALGORITHMS', 'PQC_ALGORITHM_SPEC',
+      'WALLET_HASH', 'isValidWalletHash', 'hashWalletIdentity',
+      'isWalletAddressBytes', 'decodeWalletAddress', 'isWalletAddress',
       'isSupportedKeyAlgorithm', 'pqcAlgorithmName', 'pqcPublicKeySize',
       'pqcSecretKeySize', 'pqcSignatureSize', 'pqcCpuWeight', 'pqcSeedSize',
       'isCanonicalPqcPublicKey', 'isCanonicalPqcSecretKey', 'isCanonicalPqcSignature',
@@ -113,6 +115,13 @@ describe('package root exports', () => {
       'ActivateWalletKeyTXNSchema', 'UpdateWalletKeysTXNSchema'
     ]) {
       expect(exported[name], name).toBeDefined();
+    }
+
+    for (const removed of [
+      'FalconKey', 'FalconWallet', 'FALCON_HD_V1', 'FALCON_HD_V2', 'FALCON_VARIANT',
+      'deriveFalconAddress', 'falconVariantFromKey', 'falconSignatureSize', 'verifyFalconSignature'
+    ]) {
+      expect(exported[removed], removed).toBeUndefined();
     }
   });
 

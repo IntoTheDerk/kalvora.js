@@ -8,13 +8,13 @@ import {
   type DirectKeyBinding,
   type UpdateWalletKeysTXN
 } from '../../proto/generated/txn_pb.js';
-import { decodeWalletAddress, isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
 import {
   isCanonicalPqcPublicKey,
   isCanonicalPqcSignature,
   isSupportedKeyAlgorithm,
   type SupportedKeyAlgorithm
 } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 import {
   computeDirectKeyBindingDigest,
   DIRECT_KEY_BINDING_NONCE_BYTES,

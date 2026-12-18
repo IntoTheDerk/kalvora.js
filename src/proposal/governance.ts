@@ -19,7 +19,7 @@ import {
   type PreGovernance
 } from '../../proto/generated/txn_pb.js';
 import { createQueryClient } from '../query/api-client.js';
-import { isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
+import { isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { validateGovernanceActionBranch } from '../shared/tx/admission.js';
 import { transactionTimestamp, type TransactionTimestamp } from '../shared/tx/expiry.js';

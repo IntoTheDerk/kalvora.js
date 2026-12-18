@@ -11,7 +11,7 @@
 import { blake3 } from '@noble/hashes/blake3.js';
 import bs58 from 'bs58';
 
-import { isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
+import { isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 
 const TEXT = new TextEncoder();
 

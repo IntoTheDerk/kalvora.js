@@ -6,17 +6,22 @@ import { clone, create } from '@bufbuild/protobuf';
 import {
   ContractFeesSchema, KeyValuePairSchema, RestrictedKeySchema, type InstrumentContract
 } from '../../../../proto/generated/txn_pb.js';
+import { KEY_ALGORITHM } from '../../../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../../../shared/crypto/wallet-address.js';
+import { deriveChainId } from '../../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../../shared/network/constants.js';
-import { FalconWallet, decodeWalletAddress } from '../../../wallet-creation/falcon.js';
+import { PqcKey } from '../../../wallet-creation/pqc.js';
 import { createContractExample, exampleNetwork } from '../../create/examples/example.js';
 import { convertPercentToContractFeePercent } from '../../shared/utils.js';
 import { createContractUpdateTXN } from '../transaction.js';
 
-export async function updateContractExample(owner: FalconWallet, current: InstrumentContract) {
+const exampleContext = { chainId: deriveChainId('kal_proto', '47'.repeat(32)) };
+
+export async function updateContractExample(owner: PqcKey, current: InstrumentContract) {
   if (!current.contractFees) throw new Error('The example expects an existing percentage fee schedule');
   const contractFees = clone(ContractFeesSchema, current.contractFees);
   contractFees.fee = convertPercentToContractFeePercent(1);
-  const operator = FalconWallet.generate(exampleNetwork);
+  const operator = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_65, ...exampleNetwork });
   // Carry forward the direct recovery grant when replacing the grant list.
   const restrictedKeys = [
     ...current.restrictedKeys,
@@ -31,12 +36,13 @@ export async function updateContractExample(owner: FalconWallet, current: Instru
     restrictedKeys,
     contractFees,
     customParameters: [create(KeyValuePairSchema, { key: 'website', value: 'https://example.org/token' })],
-    kycStatus: false
+    kycStatus: false,
+    grpcConfig: { transactionContext: exampleContext }
   });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const owner = FalconWallet.generate(exampleNetwork);
+  const owner = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, ...exampleNetwork });
   const current = await createContractExample(owner);
   const update = await updateContractExample(owner, current);
   console.log('Signed offline token update', update.contractId, update.contractVersion.toString());

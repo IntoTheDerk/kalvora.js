@@ -18,8 +18,13 @@
  * @module adapter/wallet-signer
  */
 
+import {
+  pqcAlgorithmName,
+  pqcSignatureSize,
+  type SupportedKeyAlgorithm,
+  verifyPqcSignature
+} from '../shared/crypto/pqc-algorithms.js';
 import type { KalvoraSigner } from '../sign/signer.js';
-import { falconSignatureSize, falconVariantFromKey, verifyFalconSignature } from '../wallet-creation/falcon.js';
 
 import {
   KALVORA_ADAPTER_STORAGE_KEYS,
@@ -36,7 +41,7 @@ import {
   SharedWalletApprovalRequiredError,
   type SharedWalletTransactionResult
 } from './shared-wallet.js';
-import { decodeFalconPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
+import { decodePqcPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
 
 
 // ============================================================================
@@ -160,7 +165,7 @@ export class WalletSigner extends WalletSigningAccount implements KalvoraSigner 
       throw new Error('Wallet provider returned empty signature');
     }
 
-    return decodeAndValidateSignature(sigBase64, this.publicKey, data);
+    return decodeAndValidateSignature(sigBase64, this.publicKey, data, this.algorithm);
   }
 }
 
@@ -178,6 +183,7 @@ interface PendingSignRequest {
   requestId: string;
   timestamp: number;
   publicKey?: string;
+  algorithm?: SupportedKeyAlgorithm;
   walletAddress?: string;
   message?: string;
   transaction?: string;
@@ -201,15 +207,22 @@ function formatDeepLink(deepLinkUrl: string, action: string, params: URLSearchPa
   return `${deepLinkUrl}${action}?${params.toString()}`;
 }
 
-function expectedSignatureLength(publicKey?: string): number | null {
+function expectedSignatureLength(publicKey?: string, explicitAlgorithm?: SupportedKeyAlgorithm): number | null {
   const unrestrictedKey = publicKey?.startsWith('r_') ? publicKey.slice(2) : publicKey;
   if (unrestrictedKey?.startsWith('A_')) return 64;
   if (unrestrictedKey?.startsWith('B_')) return 114;
-  if (publicKey && !publicKey.includes('_')) return falconSignatureSize(falconVariantFromKey(decodeFalconPublicKey(publicKey)));
+  if (publicKey && !publicKey.includes('_')) {
+    return pqcSignatureSize(decodePqcPublicKey(publicKey, explicitAlgorithm).algorithm);
+  }
   return null;
 }
 
-export function decodeAndValidateSignature(encodedSignature: string, publicKey?: string, message?: Uint8Array): Uint8Array {
+export function decodeAndValidateSignature(
+  encodedSignature: string,
+  publicKey?: string,
+  message?: Uint8Array,
+  explicitAlgorithm?: SupportedKeyAlgorithm
+): Uint8Array {
   let normalized: string;
   try {
     normalized = decodeURIComponent(encodedSignature);
@@ -222,7 +235,7 @@ export function decodeAndValidateSignature(encodedSignature: string, publicKey?:
   }
 
   const signature = fromBase64(normalized);
-  const expectedLength = expectedSignatureLength(publicKey);
+  const expectedLength = expectedSignatureLength(publicKey, explicitAlgorithm);
   const validLength = expectedLength === null
     ? signature.length === 64 || signature.length === 114
     : signature.length === expectedLength;
@@ -232,9 +245,11 @@ export function decodeAndValidateSignature(encodedSignature: string, publicKey?:
     throw new Error(`Wallet returned an invalid signature length: expected ${expected} bytes`);
   }
 
-  if (publicKey && !publicKey.includes('_') &&
-      (!message || !verifyFalconSignature(decodeFalconPublicKey(publicKey), message, signature))) {
-    throw new Error('Wallet returned an invalid Falcon signature');
+  if (publicKey && !publicKey.includes('_')) {
+    const { rawPublicKey, algorithm } = decodePqcPublicKey(publicKey, explicitAlgorithm);
+    if (!message || !verifyPqcSignature(algorithm, rawPublicKey, message, signature)) {
+      throw new Error(`Wallet returned an invalid ${pqcAlgorithmName(algorithm)} signature`);
+    }
   }
 
   return signature;
@@ -332,6 +347,7 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
         transaction: encoded,
         timestamp: Date.now(),
         publicKey: this.publicKey,
+        ...(this.algorithm !== undefined && { algorithm: this.algorithm }),
         walletAddress: this.walletAddress
       }));
     } catch {
@@ -377,6 +393,7 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
         message: encoded,
         timestamp: Date.now(),
         publicKey: this.publicKey,
+        ...(this.algorithm !== undefined && { algorithm: this.algorithm }),
         walletAddress: this.walletAddress
       }));
     } catch {
@@ -488,8 +505,12 @@ export class DeepLinkSigner extends WalletSigningAccount implements KalvoraSigne
 
   private static _signatureResult(encodedSignature: string, pending: PendingSignRequest): CorrelatedSignResult {
     const payload = pending.type === 'sign' ? pending.transaction : pending.message;
-    const signature = decodeAndValidateSignature(encodedSignature, pending.publicKey,
-      typeof payload === 'string' ? fromBase64(payload) : undefined);
+    const signature = decodeAndValidateSignature(
+      encodedSignature,
+      pending.publicKey,
+      typeof payload === 'string' ? fromBase64(payload) : undefined,
+      pending.algorithm
+    );
     return {
       signature,
       requestId: pending.requestId,

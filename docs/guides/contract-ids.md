@@ -50,11 +50,11 @@ does this when you pass `vanityNonce` and omit `contractId`. If you pass
 both, the derived id must match `contractId`.
 
 ```typescript
-import { buildContractTXN, CONTRACT_TYPE, FalconKey, deriveChainId, proto, signAndFinalize } from 'kalvora.js';
+import { buildContractTXN, CONTRACT_TYPE, PqcKey, deriveChainId, proto, signAndFinalize } from 'kalvora.js';
 import { create } from '@bufbuild/protobuf';
 
 // Restore the registered signer from your protected key store.
-const owner = FalconKey.restore(await protectedKeyStore.load());
+const owner = PqcKey.restore(await protectedKeyStore.load());
 const block = await readFinalizedBlockZeroFromIndexer(); // See Getting started.
 const transactionContext = { chainId: deriveChainId('kal_proto', block.hash) };
 

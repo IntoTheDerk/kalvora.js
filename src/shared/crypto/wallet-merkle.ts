@@ -3,7 +3,6 @@ import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import type { WalletHash } from '../../../proto/generated/txn_pb.js';
 
-import { hashWalletIdentity, isValidWalletHash, WALLET_HASH } from './falcon-address.js';
 import {
   getPqcPublicKey,
   isCanonicalPqcPublicKey,
@@ -12,6 +11,7 @@ import {
   type SupportedKeyAlgorithm,
   verifyPqcSignature
 } from './pqc-algorithms.js';
+import { hashWalletIdentity, isValidWalletHash, WALLET_HASH } from './wallet-address.js';
 
 export const WALLET_MERKLE_MAX_DEPTH = 8;
 export const WALLET_MERKLE_MAX_LEAVES = 256;

@@ -461,7 +461,7 @@ export async function createCoinTXN(
     if (!signer) return input;
     const address = 'policy' in signer ? bs58.encode(derivePolicyAddress(signer.policy, signer.walletHash)) : signer.walletAddress;
     if (!address || input.allowanceAddress || (input.publicKey && input.publicKey !== address)) throw new Error('Coin input requires its selected signer address');
-    const algo = 'policy' in signer ? undefined : (signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined));
+    const algo = 'policy' in signer ? undefined : signer.algorithm;
     return { ...input, publicKey: address, ...(algo !== undefined && { signatureAlgorithm: algo }) };
   });
   const authorizers = inputs.filter(input => !input.allowanceAddress);

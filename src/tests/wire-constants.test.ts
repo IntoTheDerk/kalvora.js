@@ -146,5 +146,9 @@ describe('Multi-PQC Milestone 1 protocol constants', () => {
     expect(sdk.MAX_VERIFICATIONS).toBe(64);
     expect(sdk.MAX_VERIFICATION_BYTES).toBe(8 * 1024 * 1024);
     expect(sdk.MAX_COIN_SLOTS).toBe(64);
+    expect(sdk.WALLET_HASH).toEqual({
+      BLAKE3_256: 1, BLAKE3_512: 2, BLAKE3_1024: 3, BLAKE3_2048: 4, BLAKE3_4096: 5, BLAKE3_9001: 6,
+      SHA3_256: 7, SHA3_512: 8, SHAKE256_1024: 9, SHAKE256_2048: 10, SHAKE256_4096: 11
+    });
   });
 });

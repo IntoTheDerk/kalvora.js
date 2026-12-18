@@ -85,12 +85,12 @@ code; use the narrow ESM entries to avoid loading it.
 
 ## Quick start
 
-Generate a Falcon key offline and protect its backup. For registration, obtain the current finalized block zero from your authenticated indexer and build the transaction with that context.
+Generate a Multi-PQC key offline and protect its backup. For registration, obtain the current finalized block zero from your authenticated indexer and build the transaction with that context.
 
 ```typescript
-import { FalconKey, KalvoraClient, deriveChainId, buildWalletRegistration, signAndFinalize } from 'kalvora.js';
+import { PqcKey, KEY_ALGORITHM, KalvoraClient, deriveChainId, buildWalletRegistration, signAndFinalize } from 'kalvora.js';
 
-const wallet = FalconKey.generate({ networkName: 'kal_proto' });
+const wallet = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, networkName: 'kal_proto' });
 await saveToProtectedStorage(wallet.exportBackup());
 console.log(wallet.walletAddress); // Receiving address for prefunding
 
@@ -98,13 +98,13 @@ console.log(wallet.walletAddress); // Receiving address for prefunding
 const block = await readFinalizedBlockZeroFromIndexer();
 const transactionContext = { chainId: deriveChainId('kal_proto', block.hash) };
 const client = new KalvoraClient({ network: 'protonet', grpc: { endpoint: trustedEndpoint, trustedOperatorAddress, transactionContext } });
-const registration = await buildWalletRegistration(wallet, { grpcConfig: client.grpcConfig });
+const registration = await buildWalletRegistration(wallet.toRegistrationInput(), { grpcConfig: client.grpcConfig });
 await signAndFinalize(registration, wallet, transactionContext);
 const receipt = await client.submitAndWait(registration, { verifyFinalizedBlock });
 if (!receipt.success) throw new Error(receipt.statusName);
 ```
 
-Supply `verifyFinalizedBlock` from your application's trusted finalized source. If registration finalizes at height H, the wallet can spend at H+1. After an ambiguous submission, reconcile the original hash, committed nonce and signing-wallet record before retrying identical signed bytes. A new Falcon signature can change the transaction hash.
+Supply `verifyFinalizedBlock` from your application's trusted finalized source. If registration finalizes at height H, the wallet can spend at H+1. After an ambiguous submission, reconcile the original hash, committed nonce and signing-wallet record before retrying identical signed bytes. A new signature can change the transaction hash.
 
 See the [migration overview and remaining acceptance checks](./docs/protocol-migration-overview-2026-11-25.md).
 
@@ -112,9 +112,9 @@ See the [migration overview and remaining acceptance checks](./docs/protocol-mig
 
 ### Fresh-genesis wallets
 
-The wallet-only entry point exports `FalconKey` for offline key generation and restoration using padded Falcon-1024 (NIST Security Level 5; Falcon-512 is rejected) and all eleven hash choices. `FalconKey.restore(backup)` also reads version 1 backups from the chain-bound `FalconWallet` API. BLAKE3-256 is the default. A different hash for the same key creates a separate address, balance and nonce.
+The wallet-only entry point exports `PqcKey` and `PqcWallet` for offline Multi-PQC key generation, salted Merkle wallet derivation, and restoration across all 9 supported PQC `KeyAlgorithm` schemes and all eleven hash choices (`BLAKE3_256` default). A different hash or leaf salt for the same key creates a separate address, balance and nonce.
 
-For mnemonic-based Falcon accounts, `FalconKey.fromMnemonic(phrase)` restores account 0 and `FalconKey.fromMnemonic(phrase, { accountIndex: 1 })` restores account 1. The default v2 profile derives the same key and selected address across Kalvora networks. Supply the deployment’s trusted chain context when signing. Wallets from the v1 Git preview require `scheme: FALCON_HD_V1` and their original network name. [Falcon HD account recovery](./docs/guides/falcon-hd.md)
+For mnemonic-based Multi-PQC accounts, `PqcKey.fromMnemonic(phrase)` / `PqcWallet.fromMnemonic(phrase)` restores account 0 and `{ accountIndex: 1 }` restores account 1 using `MULTI_PQC_HD_V1`, deriving the same key, leaf salt, and Merkle address across Kalvora networks. Supply the deployment’s trusted chain context when signing. [Multi-PQC HD account recovery](./docs/guides/multi-pqc-hd.md)
 
 Historical Ed25519 and Ed448 backups use the [older HD derivation scheme](./docs/guides/hd-derivation.md). Generate and register a fresh Falcon address for the new genesis. See [wallet creation and backup](./src/wallet-creation/README.md).
 

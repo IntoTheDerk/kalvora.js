@@ -102,6 +102,14 @@ export {
   type SerializedTransaction
 } from './src/adapter/serialization.js';
 export { generateAddressFromPublicKey } from './src/shared/crypto/address-utils.js';
+export {
+  WALLET_HASH,
+  isValidWalletHash,
+  hashWalletIdentity,
+  isWalletAddressBytes,
+  decodeWalletAddress,
+  isWalletAddress
+} from './src/shared/crypto/wallet-address.js';
 export { isValidContractId } from './src/shared/utils/validation.js';
 export { isCanonicalContractId } from './src/protocol/contract-id.js';
 export { KALVORA_NATIVE_TOKEN } from './src/shared/network/constants.js';

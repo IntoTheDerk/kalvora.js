@@ -2,7 +2,9 @@ import { toBinary } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
 import { WalletHash, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
-import { decodeWalletAddress, deriveFalconAddress, hashWalletIdentity } from '../shared/crypto/falcon-address.js';
+import { KEY_ALGORITHM, type SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, hashWalletIdentity } from '../shared/crypto/wallet-address.js';
+import { deriveMerkleWalletAddress, deriveSingleKeyMerkleAddress } from '../shared/crypto/wallet-merkle.js';
 
 import { selectMultisigWitnessSlots, validateClassPolicy } from './class-policy.js';
 
@@ -67,19 +69,24 @@ export function derivePolicyAddress(policy: WalletPolicy, walletHash = WalletHas
 export interface PolicyMemberKey {
   rawPublicKey: Uint8Array;
   walletHash: WalletHash;
+  algorithm?: SupportedKeyAlgorithm;
+  merkleRoot?: Uint8Array;
 }
 
 /** Check all registered member records in slot order, including aliases with different hashes. */
 export function validatePolicyMemberKeys(policy: WalletPolicy, keys: readonly PolicyMemberKey[]): void {
   if (keys.length !== policy.members.length) throw new Error('Supply one registered single-key identity per policy member');
   const seen = new Set<string>();
-  keys.forEach(({ rawPublicKey, walletHash }, slot) => {
+  keys.forEach(({ rawPublicKey, walletHash, algorithm, merkleRoot }, slot) => {
     const key = bs58.encode(rawPublicKey);
-    if (seen.has(key)) throw new Error('Policy members must control distinct Falcon keys');
+    if (seen.has(key)) throw new Error('Policy members must control distinct keys');
     seen.add(key);
     const member = policy.members[slot];
-    if (!member || bs58.encode(deriveFalconAddress(rawPublicKey, walletHash)) !== bs58.encode(member.walletAddress)) {
-      throw new Error(`Falcon key does not derive the address at policy slot ${slot}`);
+    const derived = merkleRoot
+      ? deriveMerkleWalletAddress(merkleRoot, walletHash)
+      : deriveSingleKeyMerkleAddress(algorithm ?? KEY_ALGORITHM.FN_DSA_1024, rawPublicKey, { walletHash });
+    if (!member || bs58.encode(derived) !== bs58.encode(member.walletAddress)) {
+      throw new Error(`Key does not derive the address at policy slot ${slot}`);
     }
   });
 }

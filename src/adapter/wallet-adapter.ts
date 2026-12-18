@@ -38,7 +38,9 @@
 
 import bs58 from 'bs58';
 
+import type { WalletHash } from '../../proto/generated/txn_pb.js';
 import { generateAddressFromPublicKey } from '../shared/crypto/address-utils.js';
+import type { SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 
 import {
   KALVORA_ACCOUNT_KINDS,
@@ -57,7 +59,7 @@ import {
   type KalvoraAccountKind,
   type TransactionRequestResult
 } from './shared-wallet.js';
-import { decodeFalconPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
+import { decodePqcPublicKey, WalletSigningAccount, type ExternalSigningAccount } from './signing-account.js';
 import {
   WalletSigner,
   DeepLinkSigner,
@@ -134,20 +136,52 @@ interface PendingConnectRequest {
   timestamp: number;
 }
 
-interface ProviderAccount { publicKey: unknown; address: unknown; kind?: unknown }
+interface ProviderAccount {
+  publicKey: unknown;
+  address: unknown;
+  kind?: unknown;
+  algorithm?: SupportedKeyAlgorithm;
+  merkleRoot?: Uint8Array;
+  walletHash?: WalletHash;
+}
 
 function firstProviderAccount(result: unknown): ProviderAccount | undefined {
-  const response = result as { accounts?: unknown[]; addresses?: unknown[] } | undefined;
+  const response = result as {
+    accounts?: unknown[];
+    addresses?: unknown[];
+    merkleRoot?: Uint8Array;
+    algorithm?: SupportedKeyAlgorithm;
+  } | undefined;
   const accounts = Array.isArray(result) ? result : response?.accounts;
   if (!Array.isArray(accounts) || !accounts.length) return undefined;
   const first = accounts[0];
   if (first && typeof first === 'object') return providerAccount(first);
-  return { publicKey: first, address: response?.addresses?.[0] };
+  return {
+    publicKey: first,
+    address: response?.addresses?.[0],
+    ...(response?.algorithm !== undefined && { algorithm: response.algorithm }),
+    ...(response?.merkleRoot instanceof Uint8Array && { merkleRoot: response.merkleRoot })
+  };
 }
 
 function providerAccount(value: object): ProviderAccount {
-  const account = value as { publicKey?: unknown; address?: unknown; walletAddress?: unknown; kind?: unknown };
-  return { publicKey: account.publicKey, address: account.walletAddress ?? account.address, kind: account.kind };
+  const account = value as {
+    publicKey?: unknown;
+    address?: unknown;
+    walletAddress?: unknown;
+    kind?: unknown;
+    algorithm?: SupportedKeyAlgorithm;
+    merkleRoot?: Uint8Array;
+    walletHash?: WalletHash;
+  };
+  return {
+    publicKey: account.publicKey,
+    address: account.walletAddress ?? account.address,
+    kind: account.kind,
+    ...(account.algorithm !== undefined && { algorithm: account.algorithm }),
+    ...(account.merkleRoot instanceof Uint8Array && { merkleRoot: account.merkleRoot }),
+    ...(account.walletHash !== undefined && { walletHash: account.walletHash })
+  };
 }
 
 /** Returns the address of a valid shared account, null for a key account; throws on an invalid shared or unknown kind. */
@@ -159,10 +193,10 @@ function sharedAccountAddress(account: ProviderAccount): string | null {
   return account.address;
 }
 
-function isValidWalletPublicKey(publicKey: unknown): publicKey is string {
+function isValidWalletPublicKey(publicKey: unknown, algorithm?: SupportedKeyAlgorithm): publicKey is string {
   if (typeof publicKey !== 'string') return false;
   if (!publicKey.includes('_')) {
-    try { decodeFalconPublicKey(publicKey); return true; } catch { return false; }
+    try { decodePqcPublicKey(publicKey, algorithm); return true; } catch { return false; }
   }
   const match = /^(?:r_)?([AB])_(?:(?:[abc])_)*([1-9A-HJ-NP-Za-km-z]+)$/u.exec(publicKey);
   if (!match) return false;
@@ -175,10 +209,15 @@ function isValidWalletPublicKey(publicKey: unknown): publicKey is string {
   }
 }
 
-function resolveWalletAddress(publicKey: string, suppliedAddress: unknown, chainId?: Uint8Array): string {
+function resolveWalletAddress(
+  publicKey: string,
+  suppliedAddress: unknown,
+  chainId?: Uint8Array,
+  extra?: Pick<ExternalSigningAccount, 'algorithm' | 'merkleRoot' | 'walletHash'>
+): string {
   if (!publicKey.includes('_')) {
-    if (!chainId || typeof suppliedAddress !== 'string') throw new Error('Falcon requires a selected address and trusted chain ID');
-    new WalletSigningAccount(publicKey, { walletAddress: suppliedAddress, chainId });
+    if (!chainId || typeof suppliedAddress !== 'string') throw new Error('PQC accounts require a selected address and trusted chain ID');
+    new WalletSigningAccount(publicKey, { walletAddress: suppliedAddress, chainId, ...extra });
     return suppliedAddress;
   }
   const derivedAddress = generateAddressFromPublicKey(publicKey);
@@ -740,8 +779,10 @@ export class KalvoraWalletAdapter {
 
   // ── Private: Persistence ─────────────────────────────────────────────
 
-  private _signingAccount(): ExternalSigningAccount | undefined {
-    if (this._chainId && this._address) return { walletAddress: this._address, chainId: this._chainId };
+  private _signingAccount(extra?: Pick<ExternalSigningAccount, 'algorithm' | 'merkleRoot' | 'walletHash'>): ExternalSigningAccount | undefined {
+    if (this._chainId && this._address) {
+      return { walletAddress: this._address, chainId: this._chainId, ...extra };
+    }
     return undefined;
   }
 
@@ -756,7 +797,7 @@ export class KalvoraWalletAdapter {
         publicKey: this._publicKey,
         address: this._address,
         walletHash: this._signer?.walletHash,
-        variant: this._signer?.variant,
+        algorithm: this._signer?.algorithm,
         chainId: this._signer?.chainId ? bs58.encode(this._signer.chainId) : undefined,
         mode: this._connectionMode
       }));

@@ -20,10 +20,12 @@ vi.mock('../../../shared/fee-calculators/universal-fee-calculator.js', () => ({
   }
 }));
 
+import { KEY_ALGORITHM, pqcSignatureSize } from '../../../shared/crypto/pqc-algorithms.js';
 import { UniversalFeeCalculator } from '../../../shared/fee-calculators/universal-fee-calculator.js';
+import { deriveChainId } from '../../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../../shared/network/constants.js';
 import { ED25519_TEST_KEYS } from '../../../test-utils/keys.test.js';
-import { FalconWallet } from '../../../wallet-creation/falcon.js';
+import { PqcKey } from '../../../wallet-creation/pqc.js';
 import {
   buildSmartContractExecuteTXN,
   createSmartContractExecuteTXN,
@@ -113,16 +115,17 @@ describe('buildSmartContractExecuteTXN', () => {
 
 describe('createSmartContractExecuteTXN', () => {
   it('prices the actual owner proof and signs both allowances and gas cap on the wallet chain', async () => {
-    const signer = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: '11'.repeat(32) });
+    const chainId = deriveChainId('kal_proto', '11'.repeat(32));
+    const signer = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_65, networkName: 'kal_proto' });
     const allowances = [{ contractId: KALVORA_NATIVE_TOKEN, allowedAmount: '145' }];
     const txn = await createSmartContractExecuteTXN('swap', 0, 'execute', [], signer.walletAddress, signer, {
-      nonce: 1, allowances, gasFeeInUsd: 1
+      nonce: 1, allowances, gasFeeInUsd: 1, grpcConfig: { transactionContext: { chainId } }
     });
     expect(UniversalFeeCalculator.calculateFee).toHaveBeenCalledWith(expect.objectContaining({
-      gasFeeInUsd: 1, proofLayout: { owner: signer.variant }
+      gasFeeInUsd: 1, proofLayout: { owner: signer.algorithm }
     }));
-    expect(txn.base?.chainId).toEqual(signer.chainId);
-    expect(txn.base?.signature?.length).toBe(1280);
+    expect(txn.base?.chainId).toEqual(chainId);
+    expect(txn.base?.signature?.length).toBe(pqcSignatureSize(signer.algorithm));
     expect(txn.base?.feeAmount).toBe('123');
     expect(txn.allowances).toMatchObject(allowances);
   });

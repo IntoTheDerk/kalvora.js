@@ -20,7 +20,7 @@ import {
   getPublicKeyBytes
 } from '../shared/crypto/address-utils.js';
 import { KEY_TYPE } from '../shared/crypto/constants.js';
-import { decodeWalletAddress } from '../shared/crypto/falcon-address.js';
+import { decodeWalletAddress } from '../shared/crypto/wallet-address.js';
 import {
   UniversalFeeCalculator,
   type FeeConfigHelper

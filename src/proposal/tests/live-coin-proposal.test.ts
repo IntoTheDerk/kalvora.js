@@ -3,7 +3,7 @@
  * Set KALVORA_LIVE_SUBMIT_PROPOSAL=1, KALVORA_LIVE_ENDPOINT (trusted finalized API),
  * KALVORA_LIVE_NETWORK_NAME=kal_proto, KALVORA_LIVE_GENESIS_HASH (final block-zero
  * hash in hex), KALVORA_LIVE_OPERATOR_ADDRESS, and KALVORA_LIVE_WALLET_BACKUP
- * (path to a protected FalconWallet.exportBackup() JSON file for a funded,
+ * (path to a protected PqcKey.exportBackup() JSON file for a funded,
  * registered rehearsal wallet). KALVORA_LIVE_TXN_ENDPOINT can select a separate
  * transaction gateway. Reserve the wallet's next nonce after proposal submission
  * for the attached self-transfer until voting and action execution finish.
@@ -13,17 +13,18 @@ import { readFile } from 'node:fs/promises';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CoinTXNSchema, GOVERNANCE_TYPE, GovernanceTXNSchema, TRANSACTION_TYPE } from '../../../proto/generated/txn_pb.js';
+import { CoinTXNSchema, GOVERNANCE_TYPE, GovernanceTXNSchema, type KeyAlgorithm, TRANSACTION_TYPE } from '../../../proto/generated/txn_pb.js';
 import { createQueryClient } from '../../query/api-client.js';
+import { decodeWalletAddress } from '../../shared/crypto/wallet-address.js';
 import { UniversalFeeCalculator } from '../../shared/fee-calculators/universal-fee-calculator.js';
 import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { toTimestampInit } from '../../shared/tx/standard.js';
-import { bytesToHex } from '../../shared/utils/byte-utils.js';
+import { bytesEqual, bytesToHex } from '../../shared/utils/byte-utils.js';
 import { transactionContextFields, type TransactionContext } from '../../sign/context.js';
 import { finalizeTransactionHash, getTransactionSigningBytes, signAndFinalize } from '../../sign/finalize.js';
 import type { GRPCConfig } from '../../types/index.js';
-import { decodeWalletAddress, FalconWallet, type FalconWalletBackup } from '../../wallet-creation/falcon.js';
+import { PqcKey, type PqcKeyBackup } from '../../wallet-creation/pqc.js';
 import { buildGovernanceProposalTXN } from '../governance.js';
 import { sendGovernanceProposalTXN } from '../transaction.js';
 
@@ -37,7 +38,7 @@ const GENESIS = process.env.KALVORA_LIVE_GENESIS_HASH ?? '';
 const OPERATOR = process.env.KALVORA_LIVE_OPERATOR_ADDRESS ?? '';
 const BACKUP = process.env.KALVORA_LIVE_WALLET_BACKUP ?? '';
 
-async function buildChild(wallet: FalconWallet, nonce: bigint, grpcConfig: GRPCConfig, context: TransactionContext) {
+async function buildChild(wallet: PqcKey, nonce: bigint, grpcConfig: GRPCConfig, context: TransactionContext) {
   const address = decodeWalletAddress(wallet.walletAddress);
   const authority = { governanceAuth: new TextEncoder().encode(`gov_${KALVORA_NATIVE_TOKEN}`) };
   const unsigned = create(CoinTXNSchema, {
@@ -46,7 +47,11 @@ async function buildChild(wallet: FalconWallet, nonce: bigint, grpcConfig: GRPCC
       publicKey: authority, feeId: KALVORA_NATIVE_TOKEN, feeAmount: '1', timestamp: toTimestampInit(new Date())
     },
     contractId: KALVORA_NATIVE_TOKEN,
-    auth: { publicKey: [authority, { walletAddress: address }], nonce: [0n, nonce] },
+    auth: {
+      publicKey: [authority, { walletAddress: address }],
+      nonce: [0n, nonce],
+      signatureAlgorithm: [0 as KeyAlgorithm, wallet.algorithm as KeyAlgorithm]
+    },
     inputTransfers: [
       { index: 0n, amount: '0', feePercent: 0, contractFeePercent: 0 },
       { index: 1n, amount: '1', feePercent: 100_000_000, contractFeePercent: 100_000_000 }
@@ -86,17 +91,17 @@ describe.skipIf(process.env.KALVORA_LIVE_SUBMIT_PROPOSAL !== '1')('live protonet
     if (!governance) throw new Error('Native contract has no governance');
 
     const contents = await readFile(BACKUP, 'utf8');
-    let wallet: FalconWallet;
+    let wallet: PqcKey;
     try {
-      wallet = FalconWallet.restore(JSON.parse(contents) as FalconWalletBackup);
+      wallet = PqcKey.restore(JSON.parse(contents) as PqcKeyBackup);
     } catch {
-      throw new Error('Unable to restore protected Falcon backup');
+      throw new Error('Unable to restore protected PQC backup');
     }
-    expect(wallet.chainId).toEqual(context.chainId);
-    const identity = (await query.getSigningWallet(wallet.walletAddress))?.identity;
-    if (identity?.case !== 'falcon') throw new Error('Rehearsal wallet is not registered as a single Falcon key');
-    expect(identity.value.rawPublicKey).toEqual(wallet.rawPublicKey);
-    expect(identity.value.variant).toBe(wallet.variant);
+    const multiPqc = await query.getMultiPqcSigningWallet(wallet.walletAddress);
+    if (!multiPqc) throw new Error('Rehearsal wallet is not registered as a Multi-PQC wallet');
+    const registeredKey = multiPqc.keys.find(entry => entry.algorithm === wallet.algorithm);
+    expect(registeredKey).toBeDefined();
+    expect(bytesEqual(registeredKey!.rawPublicKey, wallet.rawPublicKey)).toBe(true);
     expect((await query.getBalance(wallet.walletAddress, KALVORA_NATIVE_TOKEN)).balance).toBeGreaterThan(0n);
 
     const nonce = await query.getNextNonce(wallet.walletAddress);
@@ -118,7 +123,7 @@ describe.skipIf(process.env.KALVORA_LIVE_SUBMIT_PROPOSAL !== '1')('live protonet
       },
       ...(timed && { startTimestamp: new Date(now + 60_000), endTimestamp: new Date(now + 86_400_000) }),
       ...(granular && { granular: { threshold: 10_000, regularQuorum: 10_000, voterWallets: [decodeWalletAddress(wallet.walletAddress)] } })
-    }, { grpcConfig, nonce, proofLayout: { owner: wallet.variant }, memo: 'sdk live proposal' });
+    }, { grpcConfig, nonce, proofLayout: { owner: wallet.algorithm }, memo: 'sdk live proposal' });
 
     expect(proposal.governanceTxn).toHaveLength(1);
     expect(BigInt(proposal.base?.feeAmount ?? '0')).toBeGreaterThan(0n);

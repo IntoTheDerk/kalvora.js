@@ -21,8 +21,8 @@ import {
   type SmartContractEventsSearchResponse
 } from '../../proto/generated/kal_api_pb.js';
 import type { PublicKeyEntry } from '../../proto/generated/txn_pb.js';
-import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { isCanonicalPqcPublicKey, isSupportedKeyAlgorithm, verifyPqcSignature } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/wallet-address.js';
 import { deriveMerkleWalletAddress, isZeroMerkleRoot } from '../shared/crypto/wallet-merkle.js';
 import { bytesEqual, concatBytes, encodeU64BE } from '../shared/utils/byte-utils.js';
 

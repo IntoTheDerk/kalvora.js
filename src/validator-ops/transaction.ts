@@ -7,7 +7,6 @@ import {
 } from '../../proto/generated/txn_pb.js';
 import { ValidatorService } from '../../proto/generated/validator_pb.js';
 import { createClient } from '../grpc/client-factory.js';
-import { decodeWalletAddress, deriveFalconAddress, isWalletAddress, isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
 import {
   isCanonicalPqcPublicKey,
   isCanonicalPqcSignature,
@@ -17,6 +16,7 @@ import {
   type SupportedKeyAlgorithm,
   verifyPqcSignature
 } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, isWalletAddress, isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 import { deriveMerkleWalletAddress } from '../shared/crypto/wallet-merkle.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { getAddressAndNonce } from '../shared/tx/base.js';
@@ -39,7 +39,7 @@ export type ValidatorWalletSigner = KalvoraSigner & {
 };
 type ValidatorWalletIdentity = Pick<
   ValidatorWalletSigner,
-  'walletAddress' | 'rawPublicKey' | 'walletHash' | 'chainId' | 'algorithm' | 'variant'
+  'walletAddress' | 'rawPublicKey' | 'walletHash' | 'chainId' | 'algorithm'
 > & { merkleRoot?: Uint8Array };
 
 /** BLS12-381 attestation key and proof supplied by the validator operator. */
@@ -257,11 +257,8 @@ export async function buildValidatorRegistrationTXN(
 }
 
 function resolveIdentityAlgorithm(signer: ValidatorWalletIdentity): SupportedKeyAlgorithm {
-  const algo = signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined);
+  const algo = signer.algorithm;
   if (!isSupportedKeyAlgorithm(algo)) {
-    throw new Error('Invalid validator wallet signer metadata');
-  }
-  if (signer.algorithm !== undefined && signer.variant !== undefined && signer.algorithm !== signer.variant) {
     throw new Error('Invalid validator wallet signer metadata');
   }
   return algo;
@@ -278,14 +275,8 @@ function checkSigner(signer: ValidatorWalletIdentity, address: Uint8Array | unde
   if (!address || !bytesEqual(address, decodeWalletAddress(signer.walletAddress))) {
     throw new Error('Signer does not match the registered wallet address');
   }
-  if (signer.merkleRoot instanceof Uint8Array) {
-    if (!bytesEqual(address, deriveMerkleWalletAddress(signer.merkleRoot, signer.walletHash))) {
-      throw new Error('Signer does not match the registered wallet address');
-    }
-  } else if (signer.algorithm === undefined) {
-    if (!bytesEqual(address, deriveFalconAddress(signer.rawPublicKey, signer.walletHash))) {
-      throw new Error('Signer does not match the registered wallet address');
-    }
+  if (signer.merkleRoot instanceof Uint8Array && !bytesEqual(address, deriveMerkleWalletAddress(signer.merkleRoot, signer.walletHash))) {
+    throw new Error('Signer does not match the registered wallet address');
   }
   return algo;
 }

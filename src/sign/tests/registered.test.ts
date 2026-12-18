@@ -9,9 +9,12 @@ import { APIService, TokenFeeInfoSchema } from '../../../proto/generated/kal_api
 import { CoinTXNSchema, GovernanceProposalSchema, InstrumentContractSchema, MintTXNSchema, TXNService, WalletPolicySchema, WalletRegistrationSchema } from '../../../proto/generated/txn_pb.js';
 import { buildCoinTXN } from '../../coin-txn/transaction.js';
 import { submitTransaction } from '../../grpc/transaction/transaction-client.js';
+import { KEY_ALGORITHM, verifyPqcSignature } from '../../shared/crypto/pqc-algorithms.js';
+import { ZERO_LEAF_SALT } from '../../shared/crypto/wallet-merkle.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { fromSmallestUnits, toSmallestUnits } from '../../shared/utils/unified-amount-conversion.js';
-import { FalconWallet, verifyFalconSignature } from '../../wallet-creation/falcon.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import { buildWalletRegistration, derivePolicyAddress, encodePolicyDescriptor } from '../../wallet-registration/index.js';
 import { countersignTransaction, finalizeTransactionHash, getSponsorSigningBytes, getTransactionSigningBytes, signAndFinalize, signCoinTXN } from '../finalize.js';
 import { assertAuthenticationBudget } from '../resources.js';
@@ -19,10 +22,10 @@ import { assertAuthenticationBudget } from '../resources.js';
 vi.unmock('@connectrpc/connect');
 vi.unmock('@connectrpc/connect-web');
 
-const vectors = JSON.parse(readFileSync(new URL('../../../docs/kalvora-js-protocol-handoff-2026-11-25/tests/transactions/falcon_wallet_vectors.json', import.meta.url), 'utf8')) as {
+const vectors = JSON.parse(readFileSync(new URL('../../shared/crypto/tests/fixtures/falcon_wallet_vectors.json', import.meta.url), 'utf8')) as {
   signed_policy_registration: string;
   policy_descriptor: string;
-  single_wallets: { raw_public_key: string }[];
+  single_wallets: { algorithm: string; raw_public_key: string }[];
 };
 
 const network = { networkName: 'kal_main' as const, genesisHash: '47'.repeat(32) };
@@ -77,16 +80,19 @@ describe('registered transaction proofs', () => {
     expect(derivePolicyAddress(policy, reg.walletHash)).toEqual(reg.base.publicKey.walletAddress);
     const bytes = getTransactionSigningBytes(reg, context);
     for (const witness of reg.base.publicKey.witnesses) {
-      const raw = Buffer.from(vectors.single_wallets[witness.slot]!.raw_public_key, 'hex');
-      expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(true);
+      const entry = vectors.single_wallets[witness.slot]!;
+      const raw = Buffer.from(entry.raw_public_key, 'hex');
+      const algo = entry.algorithm === 'FN_DSA_512' ? KEY_ALGORITHM.FN_DSA_512 : KEY_ALGORITHM.FN_DSA_1024;
+      expect(verifyPqcSignature(algo, raw, bytes, witness.signature)).toBe(true);
     }
     expect(() => finalizeTransactionHash(reg, context)).toThrow('Invalid policy witness');
   });
 
   it('signs a mixed-variant policy registration, sponsored cap and first Coin payment', async () => {
-    const alice = FalconWallet.generate(network);
-    const bob = FalconWallet.generate({ ...network, variant: 2, walletHash: 7 });
-    const sponsor = FalconWallet.generate(network);
+    const chainId = deriveChainId(network.networkName, network.genesisHash);
+    const alice = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT }), { chainId });
+    const bob = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT, walletHash: 7 }), { chainId });
+    const sponsor = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT }), { chainId });
     const members = [alice, bob];
     const policy = create(WalletPolicySchema, {
       members: members.map((w, i) => ({ classId: i, walletAddress: bs58.decode(w.walletAddress) })),
@@ -102,10 +108,10 @@ describe('registered transaction proofs', () => {
         return { byteFee: '1000000000', keyFee: '1' };
       }
     }));
-    const grpcConfig = { transactionContext: { chainId: alice.chainId }, transport };
+    const grpcConfig = { transactionContext: { chainId }, transport };
     const registration = await buildWalletRegistration({ policy, memberKeys: members }, {
       nonce: 1, grpcConfig, overestimatePercent: 0,
-      proofLayout: { owner: [{ slot: 0, variant: 2 }, { slot: 1, variant: 2 }], sponsor: { address: sponsor.walletAddress, variant: 2, nonce: 5n } }
+      proofLayout: { owner: [{ slot: 0, algorithm: 2 }, { slot: 1, algorithm: 2 }], sponsor: { address: sponsor.walletAddress, algorithm: 2, nonce: 5n } }
     });
     await expect(signAndFinalize(registration, { ...owner, members: [owner.members[0]!] })).rejects.toThrow('satisfy');
     await signAndFinalize(registration, owner);
@@ -114,8 +120,8 @@ describe('registered transaction proofs', () => {
     expect(registration.base?.feeAmount).toBe(String(toBinary(WalletRegistrationSchema, registration).length + 1));
     const ownerBytes = getTransactionSigningBytes(registration, grpcConfig.transactionContext);
     const sponsorBytes = getSponsorSigningBytes(registration, grpcConfig.transactionContext);
-    expect(verifyFalconSignature(sponsor.rawPublicKey, sponsorBytes, registration.base!.feePayer!.signature)).toBe(true);
-    expect(verifyFalconSignature(bob.rawPublicKey, ownerBytes, registration.base!.publicKey!.witnesses[1]!.signature)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, sponsor.rawPublicKey, sponsorBytes, registration.base!.feePayer!.signature)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, bob.rawPublicKey, ownerBytes, registration.base!.publicKey!.witnesses[1]!.signature)).toBe(true);
 
     const address = bs58.encode(derivePolicyAddress(policy));
     const coin = await buildCoinTXN([
@@ -130,13 +136,21 @@ describe('registered transaction proofs', () => {
       ['7', 0, 100000000], ['0', 100000000, 0]
     ]);
     const coinBytes = getTransactionSigningBytes(coin, grpcConfig.transactionContext);
-    expect(verifyFalconSignature(bob.rawPublicKey, coinBytes, coin.auth!.publicKey[0]!.witnesses[1]!.signature)).toBe(true);
-    expect(verifyFalconSignature(sponsor.rawPublicKey, coinBytes, coin.auth!.signature[1]!)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, bob.rawPublicKey, coinBytes, coin.auth!.publicKey[0]!.witnesses[1]!.signature)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, sponsor.rawPublicKey, coinBytes, coin.auth!.signature[1]!)).toBe(true);
     const submitConfig = { transactionContext: grpcConfig.transactionContext, transport: createRouterTransport(({ service }) => {
       service(TXNService, { coin: () => ({}) });
     }) };
     expect(await submitTransaction(coin, submitConfig)).toBe(Buffer.from(coin.base!.hash!).toString('hex'));
-    const wrongKey = { ...sponsor, rawPublicKey: sponsor.rawPublicKey, sign: (bytes: Uint8Array) => alice.sign(bytes) };
+    const wrongKey = {
+      publicKey: sponsor.publicKey,
+      walletAddress: sponsor.walletAddress,
+      walletHash: sponsor.walletHash,
+      algorithm: sponsor.algorithm,
+      merkleRoot: sponsor.merkleRoot,
+      rawPublicKey: sponsor.rawPublicKey,
+      sign: (bytes: Uint8Array) => alice.sign(bytes)
+    };
     await expect(signCoinTXN(coin, [owner, wrongKey], grpcConfig.transactionContext)).rejects.toThrow('invalid Falcon signature');
     const wrongFee = clone(CoinTXNSchema, coin);
     wrongFee.base!.feeAmount = '100';

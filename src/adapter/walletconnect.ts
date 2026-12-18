@@ -261,7 +261,9 @@ export class WalletConnectSigner extends WalletSigningAccount implements Kalvora
     if (isSharedTransactionResponse(result)) {
       throw new SharedWalletApprovalRequiredError(parseSharedTransactionResponse(result));
     }
-    return this.walletAddress ? decodeAndValidateSignature(result.signature, this.publicKey, data) : fromBase64(result.signature);
+    return this.walletAddress
+      ? decodeAndValidateSignature(result.signature, this.publicKey, data, this.algorithm)
+      : fromBase64(result.signature);
   }
 
   /** Request a transaction signature; same as `sign`, in the `requestTransaction` result shape. */
@@ -286,7 +288,9 @@ export class WalletConnectSigner extends WalletSigningAccount implements Kalvora
       }
     });
 
-    return this.walletAddress ? decodeAndValidateSignature(result.signature, this.publicKey, message) : fromBase64(result.signature);
+    return this.walletAddress
+      ? decodeAndValidateSignature(result.signature, this.publicKey, message, this.algorithm)
+      : fromBase64(result.signature);
   }
 }
 

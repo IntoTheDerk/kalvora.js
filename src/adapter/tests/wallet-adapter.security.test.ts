@@ -2,7 +2,10 @@
 import bs58 from 'bs58';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { deriveFalconAddress, FalconWallet, WALLET_HASH } from '../../wallet-creation/falcon.js';
+import { KEY_ALGORITHM } from '../../shared/crypto/pqc-algorithms.js';
+import { WALLET_HASH } from '../../shared/crypto/wallet-address.js';
+import { deriveMerkleWalletAddress, ZERO_LEAF_SALT } from '../../shared/crypto/wallet-merkle.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import {
   KALVORA_ADAPTER_BROADCAST,
   KALVORA_ADAPTER_STORAGE_KEYS,
@@ -11,6 +14,7 @@ import {
   KALVORA_INJECTED_PROVIDER_KEY,
   KALVORA_PROVIDER_FLAG
 } from '../constants.js';
+import { WalletSigningAccount } from '../signing-account.js';
 import { KalvoraWalletAdapter } from '../wallet-adapter.js';
 import { DeepLinkSigner } from '../wallet-signer.js';
 import { WalletConnectSigner } from '../walletconnect.js';
@@ -24,17 +28,20 @@ const VALID_PUBLIC_KEY = 'A_AKpo7NMd3JhGAonxXJXuG8XgDXA8jZGikK6UaHDYxksU';
 const VALID_ADDRESS = VALID_PUBLIC_KEY.slice(2);
 const VALID_SIGNATURE_BASE64 = Buffer.from(new Uint8Array(64).fill(7)).toString('base64');
 
-describe('Falcon adapter accounts', () => {
+describe('PQC adapter accounts', () => {
   it('updates the signer when an injected wallet selects another address on the same key', async () => {
-    const owner = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: '47'.repeat(32) });
-    const wide = bs58.encode(deriveFalconAddress(owner.rawPublicKey, WALLET_HASH.BLAKE3_9001));
+    const owner = PqcKey.generate({
+      algorithm: KEY_ALGORITHM.FN_DSA_1024,
+      leafSalt: ZERO_LEAF_SALT
+    });
+    const wide = bs58.encode(deriveMerkleWalletAddress(owner.merkleRoot, WALLET_HASH.BLAKE3_9001));
     const listeners = new Map<string, (payload: unknown) => void>();
     Object.assign(browserWindow, { [KALVORA_INJECTED_PROVIDER_KEY]: {
       [KALVORA_PROVIDER_FLAG]: true, isConnected: true, publicKey: owner.publicKey,
       request: async () => [{ publicKey: owner.publicKey, walletAddress: owner.walletAddress }],
       on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener)
     } });
-    const adapter = new KalvoraWalletAdapter({ chainId: owner.chainId });
+    const adapter = new KalvoraWalletAdapter({ chainId: new Uint8Array(32).fill(0x47) });
     await adapter.connect();
     listeners.get('accountsChanged')!({ accounts: [owner.publicKey], addresses: [wide] });
     expect(adapter.address).toBe(wide);
@@ -44,7 +51,8 @@ describe('Falcon adapter accounts', () => {
     expect(adapter.connected).toBe(false);
   });
   it('uses the selected address in both injected and WalletConnect requests and rejects a different signed payload', async () => {
-    const owner = FalconWallet.generate({ networkName: 'kal_main', genesisHash: '47'.repeat(32), variant: 2 });
+    const chainId = new Uint8Array(32).fill(0x47);
+    const owner = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
     const data = Uint8Array.of(3, 6);
     const signature = Buffer.from(await owner.sign(data)).toString('base64');
     const request = vi.fn()
@@ -53,22 +61,28 @@ describe('Falcon adapter accounts', () => {
     Object.assign(browserWindow, { [KALVORA_INJECTED_PROVIDER_KEY]: {
       [KALVORA_PROVIDER_FLAG]: true, publicKey: owner.publicKey, isConnected: true, request
     } });
-    const adapter = new KalvoraWalletAdapter({ chainId: owner.chainId });
+    const adapter = new KalvoraWalletAdapter({ chainId });
     await adapter.connect();
     expect(await adapter.signer!.sign(data)).toHaveLength(1280);
     expect(request.mock.calls[1]?.[1]).toMatchObject({ walletAddress: owner.walletAddress });
     const wcRequest = vi.fn().mockResolvedValue({ signature });
     const wc = new WalletConnectSigner({ request: wcRequest }, { topic: 'approved-session' }, owner.publicKey,
-      'kalvora:protonet', { walletAddress: owner.walletAddress, chainId: owner.chainId });
+      'kalvora:protonet', { walletAddress: owner.walletAddress, chainId });
     expect(await wc.sign(data)).toHaveLength(1280);
     expect(wcRequest.mock.calls[0]?.[0].request.params).toMatchObject({ walletAddress: owner.walletAddress });
-    await expect(wc.sign(Uint8Array.of(9))).rejects.toThrow('invalid Falcon signature');
+    await expect(wc.sign(Uint8Array.of(9))).rejects.toThrow('invalid FN_DSA_1024 signature');
   });
 
   it('keeps a wide selected address across redirects, verifies the result, and restores only on the pinned chain', async () => {
-    const owner = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: '01'.repeat(32), walletHash: WALLET_HASH.BLAKE3_9001 });
-    const adapter = new KalvoraWalletAdapter({ chainId: owner.chainId });
-    expect(() => adapter.connectManual(owner.publicKey, VALID_ADDRESS)).toThrow('match');
+    const chainId = new Uint8Array(32).fill(0x01);
+    const owner = PqcKey.generate({
+      algorithm: KEY_ALGORITHM.FN_DSA_1024,
+      walletHash: WALLET_HASH.BLAKE3_9001,
+      leafSalt: ZERO_LEAF_SALT
+    });
+    const adapter = new KalvoraWalletAdapter({ chainId });
+    expect(() => adapter.connectManual(owner.publicKey, 'invalid')).toThrow();
+    expect(() => new WalletSigningAccount(owner.publicKey, { walletAddress: VALID_ADDRESS, chainId, merkleRoot: owner.merkleRoot })).toThrow('match');
     adapter.connectManual(owner.publicKey, owner.walletAddress);
     expect(adapter.signer?.walletHash).toBe(WALLET_HASH.BLAKE3_9001);
     const data = Uint8Array.of(42);
@@ -78,7 +92,7 @@ describe('Falcon adapter accounts', () => {
     setCallback({
       [RESULT]: Buffer.from(await owner.sign(data)).toString('base64'), [REQUEST_ID]: pending.requestId
     });
-    const restored = new KalvoraWalletAdapter({ chainId: owner.chainId });
+    const restored = new KalvoraWalletAdapter({ chainId });
     expect(restored.address).toBe(owner.walletAddress);
     expect(restored.consumePendingSignResult()?.walletAddress).toBe(owner.walletAddress);
     expect(new KalvoraWalletAdapter({ chainId: new Uint8Array(32) }).connected).toBe(false);

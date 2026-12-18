@@ -1,10 +1,10 @@
 import type { KalvoraClient } from '../../client/index.js';
-import type { FalconWallet } from '../../wallet-creation/falcon.js';
+import type { PqcKey } from '../../wallet-creation/pqc.js';
 import { createVoteTXN } from '../index.js';
 
 /** Build a binary vote. Supply the registered voter and an operator-pinned client. */
 export async function signRegisteredVote(
-  client: KalvoraClient, voter: FalconWallet, proposalId: string, support: boolean
+  client: KalvoraClient, voter: PqcKey, proposalId: string, support: boolean
 ) {
   const detail = await client.query.getProposalDetail(proposalId);
   if (!detail) throw new Error('Proposal not found');

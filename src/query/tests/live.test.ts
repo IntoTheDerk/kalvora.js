@@ -6,7 +6,7 @@
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { decodeWalletAddress } from '../../shared/crypto/falcon-address.js';
+import { decodeWalletAddress } from '../../shared/crypto/wallet-address.js';
 import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { bytesToHex } from '../../shared/utils/byte-utils.js';

@@ -2,9 +2,12 @@ import { fromBinary } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 import { describe, expect, it } from 'vitest';
 
-import vectors from '../../../docs/kalvora-js-protocol-handoff-2026-11-25/tests/transactions/falcon_wallet_vectors.json';
 import { WalletRegistrationSchema } from '../../../proto/generated/txn_pb.js';
-import { FalconWallet } from '../../wallet-creation/falcon.js';
+import { KEY_ALGORITHM } from '../../shared/crypto/pqc-algorithms.js';
+import vectors from '../../shared/crypto/tests/fixtures/falcon_wallet_vectors.json';
+import { ZERO_LEAF_SALT } from '../../shared/crypto/wallet-merkle.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import {
   assembleMultisigRegistration, createMultisigWallet, importMultisigWallet, multisigFeeProofSlots,
   prepareMultisigRegistration, selectMultisigWitnessSlots, signMultisigRegistration, type MultisigClassPolicy
@@ -22,7 +25,7 @@ describe('registered Falcon class policies', () => {
     const source = registration.identity.value;
     const addresses = source.members.map(m => bs58.encode(m.walletAddress));
     const classes = { classIds: source.members.map(m => m.classId), patterns: source.patterns.map(p => p.thresholds) };
-    const expected = '6WUVEMEzHvQsmXwzYSEXnsyEpPsycSP7AuMq45Lw7d76';
+    const expected = bs58.encode(registration.base!.publicKey!.walletAddress);
     const saved = importMultisigWallet(addresses, classes, expected);
     expect(Buffer.from(encodePolicyDescriptor(saved.policy)).toString('hex')).toBe(vectors.policy_descriptor);
     expect(saved.memberAddresses).toEqual(addresses);
@@ -58,10 +61,11 @@ describe('registered Falcon class policies', () => {
   });
 
   it('keeps classes with reordered participant keys and cryptographically validates both signing paths', async () => {
-    const network = { networkName: 'kal_proto' as const, genesisHash: 'ab'.repeat(32) };
-    const alice = FalconWallet.generate(network), ben = FalconWallet.generate(network), chen = FalconWallet.generate(network);
+    const chainId = deriveChainId('kal_proto', 'ab'.repeat(32));
+    const gen = () => PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+    const alice = gen(), ben = gen(), chen = gen();
     const keys = [alice.publicKey, ben.publicKey, chen.publicKey];
-    const terms = { feeAmountParts: '123', timestampMs: Date.now(), chainId: alice.chainId };
+    const terms = { feeAmountParts: '123', timestampMs: Date.now(), chainId };
     const { wallet, signingBytes } = prepareMultisigRegistration(keys, treasury, terms);
     const changedOrder = { classIds: [2, 1, 1], patterns: treasury.patterns };
     expect(prepareMultisigRegistration([...keys].reverse(), changedOrder, terms).signingBytes).toEqual(signingBytes);

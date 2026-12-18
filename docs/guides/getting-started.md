@@ -9,17 +9,17 @@ Install the SDK with `npm install kalvora.js`. Local Falcon signing has been tes
 
 ## Create a receiving address
 
-Select the network name (`kal_main` or `kal_proto`) and generate a Falcon key offline. Supply your application's protected key store.
+Select the network name (`kal_main` or `kal_proto`) and generate a Multi-PQC key offline. Supply your application's protected key store.
 
 ```typescript
-import { FalconKey } from 'kalvora.js';
+import { PqcKey, KEY_ALGORITHM } from 'kalvora.js';
 
-const wallet = FalconKey.generate({ networkName: 'kal_proto' });
+const wallet = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, networkName: 'kal_proto' });
 await protectedKeyStore.save(wallet.exportBackup());
 console.log(wallet.walletAddress); // share this Base58 receiving address
 ```
 
-The default (and only enabled Falcon variant) is Falcon-1024 (NIST Security Level 5) with BLAKE3-256. Store the **unencrypted** backup in protected storage. Use `FalconKey.restore(savedBackup)` to reopen it. Each hash choice for a key produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Falcon-1024 wallet for fresh-genesis deposits.
+Store the **unencrypted** backup in protected storage. Use `PqcKey.restore(savedBackup)` to reopen it. Each hash choice and leaf salt produces an independent address and nonce. A legacy Ed25519 or Ed448 mnemonic still restores its historical wallet. Generate a new Multi-PQC wallet for fresh-genesis deposits.
 
 ## Fund and register
 
@@ -38,15 +38,15 @@ const client = new KalvoraClient({
 });
 
 if (!await client.query.getSigningWallet(wallet.walletAddress)) {
-  const txn = await buildWalletRegistration(wallet, { grpcConfig: client.grpcConfig });
+  const txn = await buildWalletRegistration(wallet.toRegistrationInput(), { grpcConfig: client.grpcConfig });
   const signed = await signAndFinalize(txn, wallet, transactionContext);
   const registration = await client.submitAndWait(signed, { verifyFinalizedBlock });
   if (!registration.success) throw new Error(registration.statusName);
 }
-const registered = await client.query.getSigningWallet(wallet.walletAddress);
-const key = registered?.identity.case === 'falcon' ? registered.identity.value : undefined;
+const registered = await client.query.getMultiPqcSigningWallet(wallet.walletAddress);
+const key = registered?.keys.find(entry => entry.algorithm === wallet.algorithm);
 const expectedKey = wallet.rawPublicKey;
-if (!key || key.variant !== wallet.variant || key.rawPublicKey.length !== expectedKey.length ||
+if (!key || key.rawPublicKey.length !== expectedKey.length ||
     !key.rawPublicKey.every((byte, i) => byte === expectedKey[i])) {
   throw new Error('The finalized signing key differs from the selected wallet');
 }

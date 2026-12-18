@@ -4,7 +4,6 @@ import bs58 from 'bs58';
 import {
   FeePayerSchema,
   WalletWitnessSchema,
-  type FalconVariant,
   type KeyAlgorithm,
   type PublicKey
 } from '../../../proto/generated/txn_pb.js';
@@ -13,7 +12,6 @@ import { createValidatorAPIClient } from '../../grpc/api/validator-api-client.js
 import { allowsFeePayer } from '../../sign/resources.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { getKeyTypeFromPublicKey, getPublicKeyIdentifierFromBytes } from '../crypto/address-utils.js';
-import { decodeWalletAddress } from '../crypto/falcon-address.js';
 import {
   isSupportedKeyAlgorithm,
   KEY_ALGORITHM,
@@ -21,20 +19,20 @@ import {
   pqcSignatureSize,
   type SupportedKeyAlgorithm
 } from '../crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../crypto/wallet-address.js';
 
 import { getSignatureSize } from './base-fee-constants.js';
 import type { TransactionMessage } from './universal-fee-calculator.js';
 
 export type SignerProofLayout =
   | SupportedKeyAlgorithm
-  | FalconVariant
-  | readonly { slot: number; variant?: FalconVariant; algorithm?: SupportedKeyAlgorithm }[];
+  | readonly { slot: number; algorithm?: SupportedKeyAlgorithm }[];
 
 export interface ProofLayout {
   owner?: SignerProofLayout;
   coin?: readonly SignerProofLayout[];
-  sponsor?: { address: string; nonce: bigint; algorithm?: SupportedKeyAlgorithm; variant?: FalconVariant };
-  operator?: SupportedKeyAlgorithm | FalconVariant;
+  sponsor?: { address: string; nonce: bigint; algorithm: SupportedKeyAlgorithm };
+  operator?: SupportedKeyAlgorithm;
 }
 
 function placeholderSignature(algorithm: SupportedKeyAlgorithm): Uint8Array {
@@ -70,8 +68,6 @@ export async function signedFeeTemplate(txn: TransactionMessage, layout: ProofLa
         selected = algo;
       } else if (response.keys.length > 1) {
         throw new Error('Specify the signing KeyAlgorithm in proofLayout for a multi-key wallet');
-      } else if (response.identity.case === 'falcon') {
-        selected = response.identity.value.variant as unknown as SupportedKeyAlgorithm;
       } else {
         throw new Error('Provide the signing KeyAlgorithm in proofLayout for this wallet');
       }
@@ -89,10 +85,10 @@ export async function signedFeeTemplate(txn: TransactionMessage, layout: ProofLa
     }
     if (!selected.length || selected.length > 64) throw new Error('Select 1 to 64 policy witnesses for the fee quote');
     let previous = -1;
-    key.witnesses = selected.map(({ slot, algorithm, variant }) => {
+    key.witnesses = selected.map(({ slot, algorithm }) => {
       if (!Number.isInteger(slot) || slot <= previous || slot >= 64) throw new Error('Invalid policy witness slots for fee quote');
       previous = slot;
-      const algo = algorithm ?? variant ?? KEY_ALGORITHM.FN_DSA_1024;
+      const algo = algorithm ?? KEY_ALGORITHM.FN_DSA_1024;
       if (!isSupportedKeyAlgorithm(algo)) throw new Error(`Unsupported witness KeyAlgorithm: ${String(algo)}`);
       return create(WalletWitnessSchema, { slot, signature: placeholderSignature(algo) });
     });
@@ -145,16 +141,15 @@ export async function signedFeeTemplate(txn: TransactionMessage, layout: ProofLa
     }
 
     if (layout.sponsor) {
-      const { address, nonce, algorithm, variant } = layout.sponsor;
-      const sponsorAlgo = algorithm ?? variant;
-      if (!isSupportedKeyAlgorithm(sponsorAlgo)) throw new Error('Invalid sponsor KeyAlgorithm for the fee quote');
+      const { address, nonce, algorithm } = layout.sponsor;
+      if (!isSupportedKeyAlgorithm(algorithm)) throw new Error('Invalid sponsor KeyAlgorithm for the fee quote');
       if (!allowsFeePayer(copy.$typeName) || !base.publicKey?.walletAddress || bs58.encode(base.publicKey.walletAddress) === address ||
           nonce <= 0n || nonce > 0xffffffffffffffffn) throw new Error('Invalid sponsor for the fee quote');
       base.feePayer = create(FeePayerSchema, {
         publicKey: { walletAddress: decodeWalletAddress(address) },
         nonce,
-        signatureAlgorithm: sponsorAlgo as unknown as KeyAlgorithm,
-        signature: placeholderSignature(sponsorAlgo)
+        signatureAlgorithm: algorithm as unknown as KeyAlgorithm,
+        signature: placeholderSignature(algorithm)
       });
     }
     if (copy.$typeName === 'kal_txn.ValidatorRegistration' && copy.register && copy.generatedPublicKey) {

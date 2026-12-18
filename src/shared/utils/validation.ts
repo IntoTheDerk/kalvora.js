@@ -11,7 +11,7 @@ import type {
   HashType
 } from '../../types/index.js';
 import { BURN_ADDRESS } from '../crypto/address-utils.js';
-import { isWalletAddress } from '../crypto/falcon-address.js';
+import { isWalletAddress } from '../crypto/wallet-address.js';
 import { isKalvoraMintId, KALVORA_MINT_ID_ERROR } from '../network/constants.js';
 import { Decimal } from '../utils/amount-utils.js';
 

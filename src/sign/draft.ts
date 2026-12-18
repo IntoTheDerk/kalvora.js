@@ -11,8 +11,7 @@ import {
   type WalletPolicy
 } from '../../proto/generated/txn_pb.js';
 import { deserializeTransaction, getSchemaForTypeName, serializeTransaction, type SerializedTransaction } from '../adapter/serialization.js';
-import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
-import { deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import { decodePqcPublicKey } from '../adapter/signing-account.js';
 import {
   isCanonicalPqcPublicKey,
   isSupportedKeyAlgorithm,
@@ -22,7 +21,12 @@ import {
   type SupportedKeyAlgorithm,
   verifyPqcSignature
 } from '../shared/crypto/pqc-algorithms.js';
-import { deriveMerkleWalletAddress, verifyWalletMerkleProof } from '../shared/crypto/wallet-merkle.js';
+import { WALLET_HASH } from '../shared/crypto/wallet-address.js';
+import {
+  deriveMerkleWalletAddress,
+  deriveSingleKeyMerkleAddress,
+  verifyWalletMerkleProof
+} from '../shared/crypto/wallet-merkle.js';
 import { bytesEqual, bytesToHex, hexToBytes } from '../shared/utils/byte-utils.js';
 import { selectMultisigWitnessSlots, singletonPolicyClasses } from '../wallet-registration/class-policy.js';
 import { derivePolicyAddress, policyAuthorization } from '../wallet-registration/policy.js';
@@ -207,13 +211,11 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
       if (!descriptor && slotAlgorithm !== undefined && slotAlgorithm !== KEY_ALGORITHM.UNSPECIFIED && slotAlgorithm !== algorithm) {
         throw new Error('Signer KeyAlgorithm does not match draft transaction slot');
       }
-      const raw = signer.rawPublicKey?.slice()
-        ?? (signer.publicKey.length >= 2400 ? decodeFalconPublicKey(signer.publicKey) : bs58.decode(signer.publicKey));
+      const raw = signer.rawPublicKey?.slice() ?? decodePqcPublicKey(signer.publicKey, algorithm).rawPublicKey;
       if (!isCanonicalPqcPublicKey(algorithm, raw)) {
         throw new Error(`Signer public key is not canonical for ${pqcAlgorithmName(algorithm)}`);
       }
-      const walletHash = signer.walletHash
-        ?? (signer.algorithm === undefined ? selectedWalletHash(raw, bs58.encode(address)) : WALLET_HASH.BLAKE3_256);
+      const walletHash = signer.walletHash ?? WALLET_HASH.BLAKE3_256;
       const signature = await singleProof(signer, address, signingBytes(), base.chainId, true);
       return {
         authorizerAddress,
@@ -255,34 +257,27 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
           : undefined
       );
 
-      let raw: Uint8Array;
       let verifyAlgo: SupportedKeyAlgorithm;
+      let raw: Uint8Array;
       if (resolvedAlgo === undefined) {
-        raw = decodeFalconPublicKey(proof.publicKey);
-        verifyAlgo = falconVariantFromKey(raw) as SupportedKeyAlgorithm;
-        if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
-          throw new Error('Detached key does not match its member or owner address');
-        }
+        const decoded = decodePqcPublicKey(proof.publicKey);
+        verifyAlgo = decoded.algorithm;
+        raw = decoded.rawPublicKey;
       } else {
         verifyAlgo = resolvedAlgo;
-        raw = bs58.decode(proof.publicKey);
-        if (!isCanonicalPqcPublicKey(verifyAlgo, raw)) {
-          throw new Error(`Detached public key is not canonical for ${pqcAlgorithmName(verifyAlgo)}`);
+        raw = decodePqcPublicKey(proof.publicKey, verifyAlgo).rawPublicKey;
+      }
+      if (descriptor) {
+        if (!bytesEqual(deriveSingleKeyMerkleAddress(verifyAlgo, raw, { walletHash: proof.walletHash }), address)) {
+          throw new Error('Detached key does not match its member or owner address');
         }
-        if (descriptor) {
-          if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
-            throw new Error('Detached key does not match its member or owner address');
-          }
-        } else if (registration?.identity.case === 'multiPqc') {
-          const initialKey = registration.identity.value.initialKey;
-          if (!initialKey || verifyAlgo !== initialKey.algorithm || !bytesEqual(raw, initialKey.rawPublicKey)) {
-            throw new Error('Detached key does not match multiPqc registration initialKey');
-          }
-        } else if (claimedAlgo === undefined && (verifyAlgo === KEY_ALGORITHM.FN_DSA_512 || verifyAlgo === KEY_ALGORITHM.FN_DSA_1024)) {
-          if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
-            throw new Error('Detached key does not match its member or owner address');
-          }
+      } else if (registration?.identity.case === 'multiPqc') {
+        const initialKey = registration.identity.value.initialKey;
+        if (!initialKey || verifyAlgo !== initialKey.algorithm || !bytesEqual(raw, initialKey.rawPublicKey)) {
+          throw new Error('Detached key does not match multiPqc registration initialKey');
         }
+      } else if (claimedAlgo === undefined && !bytesEqual(deriveSingleKeyMerkleAddress(verifyAlgo, raw, { walletHash: proof.walletHash }), address)) {
+        throw new Error('Detached key does not match its member or owner address');
       }
 
       if (proof.memberSlot !== undefined && proofs.some(p => p.inputSlot === proof.inputSlot && p.publicKey === proof.publicKey)) {

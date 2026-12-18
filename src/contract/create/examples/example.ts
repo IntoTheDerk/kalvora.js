@@ -8,16 +8,20 @@ import {
   GovernanceSchema, GOVERNANCE_TYPE, KeyValuePairSchema, MaxSupplyReleaseSchema, PreMintWalletSchema,
   PROPOSAL_PERIOD, RestrictedKeySchema, TokenComplianceSchema
 } from '../../../../proto/generated/txn_pb.js';
+import { KEY_ALGORITHM } from '../../../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../../../shared/crypto/wallet-address.js';
+import { deriveChainId } from '../../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../../shared/network/constants.js';
-import { FalconWallet, decodeWalletAddress } from '../../../wallet-creation/falcon.js';
+import { PqcKey } from '../../../wallet-creation/pqc.js';
 import { convertPercentToContractFeePercent } from '../../shared/utils.js';
 import { createContractTXN } from '../transaction.js';
 
 /** The synthetic chain and fee cap below are solely for this offline example. */
-export const exampleNetwork = { networkName: 'kal_proto', genesisHash: '47'.repeat(32) } as const;
+export const exampleNetwork = { networkName: 'kal_proto' } as const;
+const exampleContext = { chainId: deriveChainId('kal_proto', '47'.repeat(32)) };
 
-export async function createContractExample(owner: FalconWallet) {
-  const recipient = FalconWallet.generate(exampleNetwork);
+export async function createContractExample(owner: PqcKey) {
+  const recipient = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_65, ...exampleNetwork });
   const ownerAddress = decodeWalletAddress(owner.walletAddress);
   const recipientAddress = decodeWalletAddress(recipient.walletAddress);
   const denomination = '1000000000';
@@ -59,11 +63,12 @@ export async function createContractExample(owner: FalconWallet) {
     tokenCompliance: [create(TokenComplianceSchema, {
       compliance: [{ contractId: KALVORA_NATIVE_TOKEN, complianceLevel: 1 }]
     })],
-    kycStatus: false, immutableKycStatus: false, updateContractFees: true, updateExpenseRatio: true
+    kycStatus: false, immutableKycStatus: false, updateContractFees: true, updateExpenseRatio: true,
+    grpcConfig: { transactionContext: exampleContext }
   });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const contract = await createContractExample(FalconWallet.generate(exampleNetwork));
+  const contract = await createContractExample(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, ...exampleNetwork }));
   console.log('Signed offline token creation', contract.contractId);
 }

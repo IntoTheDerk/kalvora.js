@@ -8,7 +8,7 @@ import { GOVERNANCE_TYPE, type ContractFees, type Governance, type PreMintWallet
 import { validateGovernanceSettings } from '../../proposal/shape.js';
 import { isCanonicalContractId } from '../../protocol/contract-id.js';
 import { generateAddressFromPublicKey, isPaymentRecipientBytes } from '../../shared/crypto/address-utils.js';
-import { isWalletAddressBytes } from '../../shared/crypto/falcon-address.js';
+import { isWalletAddressBytes } from '../../shared/crypto/wallet-address.js';
 import { parseUint256 } from '../../shared/tx/standard.js';
 import { toSmallestUnits } from '../../shared/utils/unified-amount-conversion.js';
 import { isValidContractId } from '../../shared/utils/validation.js';

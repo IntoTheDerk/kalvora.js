@@ -1,19 +1,25 @@
 import {
   createWallet,
   deriveMultipleWallets,
-  FalconWallet,
   generateMnemonicPhrase,
+  HASH_TYPE,
+  KEY_ALGORITHM,
   KEY_TYPE,
-  HASH_TYPE
+  PqcKey,
+  WALLET_HASH
 } from '../index.js';
 
-// Offline demonstration. Use the operator's trusted genesis hash for a receiving account.
-const wallet = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: '47'.repeat(32) });
-const restored = FalconWallet.restore(wallet.exportBackup());
-if (restored.walletAddress !== wallet.walletAddress) throw new Error('Backup restored a different address');
-console.log('Falcon receiving address (offline example):', wallet.walletAddress);
-// The backup contains the private key. Persist it only through protected storage.
-// See docs/guides/getting-started.md to register and confirm the first payment.
+// Offline demonstration of a Multi-PQC key and Merkle wallet address.
+const pqcKey = PqcKey.generate({
+  algorithm: KEY_ALGORITHM.FN_DSA_1024,
+  walletHash: WALLET_HASH.BLAKE3_256,
+  networkName: 'kal_proto'
+});
+const restored = PqcKey.restore(pqcKey.exportBackup());
+if (restored.walletAddress !== pqcKey.walletAddress) throw new Error('Backup restored a different address');
+console.log('Multi-PQC receiving address (offline example):', pqcKey.walletAddress);
+// The v3 backup contains the private key. Persist it only through protected storage.
+// See docs/guides/getting-started.md and docs/guides/multi-pqc-hd.md for registration and HD recovery.
 
 /** Historical Ed25519/Ed448 mnemonic, key-only address and HD derivation examples. */
 export async function demonstrateHistoricalWalletUsage() {

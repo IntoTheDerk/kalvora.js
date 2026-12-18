@@ -2,8 +2,10 @@ import { create } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
 import { WalletPolicySchema, WalletRegistrationSchema } from '../../proto/generated/txn_pb.js';
-import { decodeFalconPublicKey } from '../adapter/signing-account.js';
-import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import { decodePqcPublicKey } from '../adapter/signing-account.js';
+import { KEY_ALGORITHM } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/wallet-address.js';
+import { deriveSingleKeyMerkleAddress } from '../shared/crypto/wallet-merkle.js';
 import { buildStandardBaseTXN } from '../shared/tx/base.js';
 import { assertTransactionTimeWindow, multisigTransactionTimes, type MultisigTimeTerms } from '../shared/tx/expiry.js';
 import { parseUint256 } from '../shared/tx/standard.js';
@@ -48,8 +50,13 @@ function memberClass(rules: MultisigClassPolicy, slot: number): number {
 
 function sortedMembers(publicKeys: readonly string[], rules: MultisigClassPolicy) {
   return publicKeys.map((publicKey, slot) => {
-    const rawPublicKey = decodeFalconPublicKey(publicKey);
-    return { publicKey, rawPublicKey, address: deriveFalconAddress(rawPublicKey, walletHash), classId: memberClass(rules, slot) };
+    const rawPublicKey = decodePqcPublicKey(publicKey, KEY_ALGORITHM.FN_DSA_1024).rawPublicKey;
+    return {
+      publicKey,
+      rawPublicKey,
+      address: deriveSingleKeyMerkleAddress(KEY_ALGORITHM.FN_DSA_1024, rawPublicKey, { walletHash }),
+      classId: memberClass(rules, slot)
+    };
   }).sort((a, b) => compareBytes(a.address, b.address));
 }
 
@@ -64,9 +71,10 @@ function walletFromSlots(slots: { address: Uint8Array; classId: number }[], patt
   return { address, memberAddresses: slots.map(s => bs58.encode(s.address)), threshold, policy };
 }
 
-/** Derive a room member's default receiving address from their complete Base58 Falcon public key. */
+/** Derive a room member's default receiving address from their complete Base58 FN-DSA-1024 public key. */
 export function getMultisigMemberAddress(publicKey: string): string {
-  return bs58.encode(deriveFalconAddress(decodeFalconPublicKey(publicKey), walletHash));
+  const rawPublicKey = decodePqcPublicKey(publicKey, KEY_ALGORITHM.FN_DSA_1024).rawPublicKey;
+  return bs58.encode(deriveSingleKeyMerkleAddress(KEY_ALGORITHM.FN_DSA_1024, rawPublicKey, { walletHash }));
 }
 
 export function createMultisigWallet(publicKeys: readonly string[], threshold: RoomPolicy) {
@@ -163,7 +171,7 @@ export async function assembleMultisigRegistration(
     return {
       slot, signer: {
         publicKey: member.publicKey, rawPublicKey: member.rawPublicKey, walletHash,
-        variant: falconVariantFromKey(member.rawPublicKey),
+        algorithm: KEY_ALGORITHM.FN_DSA_1024,
         walletAddress: bs58.encode(member.address), sign: async () => signature
       }
     };

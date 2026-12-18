@@ -7,13 +7,13 @@ Falcon proposer and a client configured from the selected network's authenticate
 
 ```typescript
 import {
-  createKalvoraClient, FalconKey, deriveChainId,
+  createKalvoraClient, PqcKey, deriveChainId,
   createTextGovernanceProposalTXN, buildGovernanceProposalTXN,
   finalizeTransactionHash, signAndFinalize, proto, KALVORA_NATIVE_TOKEN
 } from 'kalvora.js';
 import { create, toBinary } from '@bufbuild/protobuf';
 
-const wallet = FalconKey.restore(protectedWalletBackup);
+const wallet = PqcKey.restore(protectedWalletBackup);
 const block = await readFinalizedBlockZeroFromIndexer();
 const chainId = deriveChainId('kal_proto', block.hash);
 const kalvora = createKalvoraClient({
@@ -21,8 +21,8 @@ const kalvora = createKalvoraClient({
   grpc: { endpoint: block.validatorOrigin, trustedOperatorAddress, transactionContext: { chainId } }
 });
 
-const registration = await kalvora.query.getSigningWallet(wallet.walletAddress);
-if (registration?.identity.case !== 'falcon') throw new Error('Proposer registration is required');
+const registration = await kalvora.query.getMultiPqcSigningWallet(wallet.walletAddress);
+if (!registration) throw new Error('Proposer registration is required');
 
 const { contract } = await kalvora.query.getContract(contractId);
 const settings = contract.governance;
@@ -125,7 +125,7 @@ const unsigned = await buildGovernanceProposalTXN({
   synopsis: 'Support the target proposal in its current review.',
   body: 'If approved, this proposal submits the attached YES ballot.',
   governance: feeContext, governanceTxn: [action]
-}, { grpcConfig: kalvora.grpcConfig, proofLayout: { owner: wallet.variant } });
+}, { grpcConfig: kalvora.grpcConfig, proofLayout: { owner: wallet.algorithm } });
 const signed = await signAndFinalize(unsigned, wallet, kalvora.grpcConfig.transactionContext);
 const result = await kalvora.submitAndWait(signed, { verifyFinalizedBlock });
 if (!result.success) throw new Error(result.statusName);
@@ -154,7 +154,7 @@ const alternative = await buildGovernanceProposalTXN({
   body: 'The second option submits the attached vote.',
   governance: feeContext, options: ['against', 'cast the ballot'],
   governanceOptionTxns: [{ optionIndex: 1, governanceTxn: [action] }]
-}, { grpcConfig: kalvora.grpcConfig, proofLayout: { owner: wallet.variant } });
+}, { grpcConfig: kalvora.grpcConfig, proofLayout: { owner: wallet.algorithm } });
 ```
 
 Sign and submit the selected alternative with the same pinned client. A

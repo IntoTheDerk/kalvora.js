@@ -2,8 +2,8 @@ import { create } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
 import { ActivateWalletKeyTXNSchema, PublicKeyEntrySchema, type ActivateWalletKeyTXN } from '../../proto/generated/txn_pb.js';
-import { decodeWalletAddress, isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
 import { isCanonicalPqcPublicKey, isSupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, isWalletAddressBytes } from '../shared/crypto/wallet-address.js';
 import {
   isZeroMerkleRoot,
   verifyWalletMerkleProof,

@@ -20,7 +20,7 @@ import {
 } from '../../protocol/contract-id.js';
 import { generateAddressFromPublicKey, getKeyTypeFromPublicKey, getPublicKeyBytes } from '../../shared/crypto/address-utils.js';
 import { KEY_TYPE } from '../../shared/crypto/constants.js';
-import { decodeWalletAddress, isWalletAddress } from '../../shared/crypto/falcon-address.js';
+import { decodeWalletAddress, isWalletAddress } from '../../shared/crypto/wallet-address.js';
 import { UniversalFeeCalculator, type FeeConfigHelper } from '../../shared/fee-calculators/universal-fee-calculator.js';
 import { logger } from '../../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';

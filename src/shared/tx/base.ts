@@ -11,8 +11,8 @@ import { generateAddressFromPublicKey, getPublicKeyBytes } from '../../shared/cr
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { transactionContextFields, type TransactionContext } from '../../sign/context.js';
 import type { GRPCConfig } from '../../types/index.js';
-import { decodeWalletAddress } from '../crypto/falcon-address.js';
 import { isSupportedKeyAlgorithm, KEY_ALGORITHM } from '../crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../crypto/wallet-address.js';
 
 import { buildTransactionTimes, type TransactionTimeOptions } from './expiry.js';
 

@@ -8,8 +8,8 @@ import {
   WalletRegistrationSchema,
   type WalletPolicy
 } from '../../proto/generated/txn_pb.js';
-import { isValidWalletHash } from '../shared/crypto/falcon-address.js';
 import { isCanonicalPqcPublicKey, isSupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
+import { isValidWalletHash } from '../shared/crypto/wallet-address.js';
 import {
   deriveMerkleWalletAddress,
   isZeroMerkleRoot,

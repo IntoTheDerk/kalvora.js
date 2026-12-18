@@ -1,10 +1,17 @@
 import { create, toBinary } from '@bufbuild/protobuf';
 
 import { CoinTXNSchema, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
-import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
+import { decodePqcPublicKey, selectedMerkleWalletHash } from '../adapter/signing-account.js';
 import { isKalvoraRpcError } from '../grpc/errors.js';
 import { createQueryClient } from '../query/api-client.js';
-import { decodeWalletAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import {
+  isCanonicalPqcPublicKey,
+  KEY_ALGORITHM,
+  type SupportedKeyAlgorithm,
+  verifyPqcSignature
+} from '../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/wallet-address.js';
+import { deriveSingleKeyMerkleRoot } from '../shared/crypto/wallet-merkle.js';
 import { UniversalFeeCalculator } from '../shared/fee-calculators/universal-fee-calculator.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { assertTransactionTimeWindow, multisigTransactionTimes, timestampMilliseconds, transactionTimestamp,
@@ -15,7 +22,6 @@ import { transactionContextFields, type TransactionContext } from '../sign/conte
 import { getTransactionSigningBytes, signCoinTXN, singleProof } from '../sign/finalize.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 import type { GRPCConfig } from '../types/index.js';
-import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 import { singletonPolicyClasses } from '../wallet-registration/class-policy.js';
 import { importMultisigWallet, multisigFeeProofSlots, selectMultisigWitnessSlots, type MultisigClassPolicy } from '../wallet-registration/multisig.js';
 import { validatePolicyMemberKeys } from '../wallet-registration/policy.js';
@@ -91,13 +97,13 @@ export function prepareMultisigTransfer(wallet: MultisigTransferWallet, terms: M
 function witnessIdentity(memberAddresses: readonly string[], witness: Pick<MultisigTransferWitness, 'slot' | 'publicKey'>) {
   const walletAddress = memberAddresses[witness.slot];
   if (!Number.isInteger(witness.slot) || !walletAddress) throw new Error('Invalid policy witness slot');
-  const rawPublicKey = decodeFalconPublicKey(witness.publicKey);
+  const rawPublicKey = decodePqcPublicKey(witness.publicKey, KEY_ALGORITHM.FN_DSA_1024).rawPublicKey;
   return {
     publicKey: witness.publicKey,
     rawPublicKey,
     walletAddress,
-    walletHash: selectedWalletHash(rawPublicKey, walletAddress),
-    variant: falconVariantFromKey(rawPublicKey)
+    walletHash: WALLET_HASH.BLAKE3_256,
+    algorithm: KEY_ALGORITHM.FN_DSA_1024
   };
 }
 
@@ -129,7 +135,7 @@ export function verifyMultisigTransferWitness(wallet: MultisigTransferWallet, te
     const { signingBytes, wallet: reviewed } = prepareMultisigTransfer(wallet, terms);
     const { rawPublicKey } = witnessIdentity(reviewed.memberAddresses, witness);
     if (terms.expiresAt !== undefined) assertExpiryMember(reviewed.policy, witness.slot);
-    return verifyFalconSignature(rawPublicKey, signingBytes, witness.signature);
+    return verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, rawPublicKey, signingBytes, witness.signature);
   } catch {
     return false;
   }
@@ -147,7 +153,7 @@ export async function assembleMultisigTransfer(wallet: MultisigTransferWallet, t
     publicKeys.add(witness.publicKey);
     const identity = witnessIdentity(reviewed.memberAddresses, witness);
     const signature = new Uint8Array(witness.signature);
-    if (!verifyFalconSignature(identity.rawPublicKey, signingBytes, signature)) throw new Error('Invalid transfer witness signature');
+    if (!verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, identity.rawPublicKey, signingBytes, signature)) throw new Error('Invalid transfer witness signature');
     bySlot.set(witness.slot, { ...identity, sign: async () => signature });
   }
   const selected = selectMultisigWitnessSlots(slotRules(reviewed.policy), [...bySlot.keys()], transaction.base?.expiresAt !== undefined);
@@ -173,25 +179,28 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
       !bytesEqual(toBinary(WalletPolicySchema, reviewed.policy), toBinary(WalletPolicySchema, record.identity.value))) throw new Error('The finalized policy must match the reviewed shared wallet');
   const keys = await Promise.all(reviewed.memberAddresses.map(async address => {
     const member = await query.getSigningWallet(address);
-    const falconEntry = member?.keys.find(entry => entry.algorithm === 1 || entry.algorithm === 2);
-    const rawPublicKey = falconEntry?.rawPublicKey
-      ?? (member?.identity.case === 'falcon' ? member.identity.value.rawPublicKey : undefined);
-    const variant = falconEntry?.algorithm
-      ?? (member?.identity.case === 'falcon' ? member.identity.value.variant : undefined);
-    if (!rawPublicKey || !variant) throw new Error('Expected a finalized Falcon member');
-    const walletHash = selectedWalletHash(rawPublicKey, address);
-    if (variant !== falconVariantFromKey(rawPublicKey)) throw new Error('Unexpected registered Falcon variant');
-    return { rawPublicKey, walletHash, variant };
+    const fnEntry = member?.keys.find(
+      entry => entry.algorithm === KEY_ALGORITHM.FN_DSA_512 || entry.algorithm === KEY_ALGORITHM.FN_DSA_1024
+    );
+    const rawPublicKey = fnEntry?.rawPublicKey;
+    const algorithm = fnEntry?.algorithm as SupportedKeyAlgorithm | undefined;
+    if (!member || !rawPublicKey || !algorithm) throw new Error('Expected a finalized FN-DSA member');
+    if (!isCanonicalPqcPublicKey(algorithm, rawPublicKey)) throw new Error('Unexpected registered FN-DSA public key');
+    const merkleRoot = member.merkleRoot.length === 32
+      ? member.merkleRoot
+      : deriveSingleKeyMerkleRoot(algorithm, rawPublicKey);
+    const walletHash = selectedMerkleWalletHash(merkleRoot, address);
+    return { rawPublicKey, walletHash, algorithm, merkleRoot };
   }));
   validatePolicyMemberKeys(reviewed.policy, keys);
-  const variants = keys.map(key => {
-    if (key.variant !== 2) throw new Error('Falcon-1024 (variant 2) is required');
-    return key.variant;
+  const algorithms = keys.map(key => {
+    if (key.algorithm !== KEY_ALGORITHM.FN_DSA_1024) throw new Error('FN-DSA-1024 (algorithm 2) is required');
+    return key.algorithm;
   });
-  const layout = multisigFeeProofSlots(slotRules(reviewed.policy), variants, initial.expiresAt !== undefined).map(slot => {
-    const variant = variants[slot];
-    if (variant === undefined) throw new Error('Missing fee proof slot');
-    return { slot, variant };
+  const layout = multisigFeeProofSlots(slotRules(reviewed.policy), algorithms, initial.expiresAt !== undefined).map(slot => {
+    const algorithm = algorithms[slot];
+    if (algorithm === undefined) throw new Error('Missing fee proof slot');
+    return { slot, algorithm };
   });
   const nonce = await query.getNextNonce(reviewed.address);
   if (!transaction.auth) throw new Error('Missing Coin authorization');

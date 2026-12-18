@@ -19,7 +19,7 @@ import { createHashChain } from '../../wallet-creation/hash-utils.js';
 
 import { KEY_TYPE, HASH_TYPE, KEY_TYPE_PREFIXES, HASH_TYPE_PREFIXES, SPECIAL_PREFIXES, isValidKeyType, isValidHashType } from './constants.js';
 import type { KeyType, HashType } from './constants.js';
-import { decodeWalletAddress, isWalletAddress, isWalletAddressBytes } from './falcon-address.js';
+import { decodeWalletAddress, isWalletAddress, isWalletAddressBytes } from './wallet-address.js';
 
 /** The protocol's only non-wallet payment destination (raw ASCII ":fire:"). */
 export const BURN_ADDRESS = 'W5jE3KNH';

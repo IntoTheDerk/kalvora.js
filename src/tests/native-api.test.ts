@@ -24,6 +24,8 @@ describe('native public API', () => {
     for (const name of ['KalvoraClient', 'pinNetwork', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
       'PROPOSAL_TYPE', 'PROPOSAL_PHASE', 'PRE_GOVERNANCE_OUTCOME', 'ProposalType',
       'KeyAlgorithm', 'WalletHash',
+      'WALLET_HASH', 'isValidWalletHash', 'hashWalletIdentity',
+      'isWalletAddressBytes', 'decodeWalletAddress', 'isWalletAddress',
       'buildWalletRegistration', 'buildActivateWalletKey', 'buildUpdateWalletKeys', 'createSignedDirectKeyBinding',
       'signUpdateWalletKeys', 'sponsorTransaction', 'resolveSignerAlgorithm',
       'assertRegisteredSubmission', 'allowsFeePayer', 'signedFeeTemplate', 'transactionContextFields',

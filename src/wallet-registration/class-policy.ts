@@ -1,4 +1,4 @@
-import { falconSignatureSize } from '../shared/crypto/falcon-address.js';
+import { pqcSignatureSize } from '../shared/crypto/pqc-algorithms.js';
 
 export interface MultisigClassPolicy {
   /** One class per member, in permanent slot order unless passed alongside unsorted creation keys. */
@@ -70,18 +70,18 @@ export function selectMultisigWitnessSlots(policy: MultisigClassPolicy, availabl
 }
 
 /** A conservative fee proof covering the largest eligible witness bytes and verification count. */
-export function multisigFeeProofSlots(policy: MultisigClassPolicy, variants: readonly (1 | 2)[], requireMultisig = false): number[] {
+export function multisigFeeProofSlots(policy: MultisigClassPolicy, algorithms: readonly (1 | 2)[], requireMultisig = false): number[] {
   validateClassPolicy(policy);
-  if (!Array.isArray(variants) || variants.length !== policy.classIds.length || !Array.from(variants).every(v => v === 2)) {
-    throw new Error('Supply Falcon-1024 (variant 2) per member');
+  if (!Array.isArray(algorithms) || algorithms.length !== policy.classIds.length || !Array.from(algorithms).every(v => v === 2)) {
+    throw new Error('Supply FN-DSA-1024 (algorithm 2) per member');
   }
   // Witness + enclosing repeated field: both length prefixes are two bytes; slot zero is omitted on wire.
   const size = (slot: number) => {
-    const variant = variants[slot];
-    if (variant === undefined) throw new Error('Missing Falcon variant');
-    return falconSignatureSize(variant) + 6 + (slot === 0 ? 0 : 2);
+    const algorithm = algorithms[slot];
+    if (algorithm === undefined) throw new Error('Missing algorithm');
+    return pqcSignatureSize(algorithm) + 6 + (slot === 0 ? 0 : 2);
   };
-  const largestFirst = Array.from(variants.keys()).sort((a, b) => size(b) - size(a) || a - b);
+  const largestFirst = Array.from(algorithms.keys()).sort((a, b) => size(b) - size(a) || a - b);
   const choices = eligibleSets(policy, largestFirst, requireMultisig);
   const bytes = (slots: number[]) => slots.reduce((total, slot) => total + size(slot), 0);
   const count = Math.max(...choices.map(s => s.length));

@@ -4,18 +4,22 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { CoinTXNSchema, MintTXNSchema, WalletPolicySchema, WalletRegistrationSchema, type CoinTXN, type WalletPolicy } from '../../../proto/generated/txn_pb.js';
 import { serializeTransaction } from '../../adapter/serialization.js';
-import { FalconWallet, verifyFalconSignature } from '../../wallet-creation/falcon.js';
+import { KEY_ALGORITHM, verifyPqcSignature } from '../../shared/crypto/pqc-algorithms.js';
+import { ZERO_LEAF_SALT } from '../../shared/crypto/wallet-merkle.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import { derivePolicyAddress, policyAllowsExpiry } from '../../wallet-registration/policy.js';
 import { transactionContextFields } from '../context.js';
 import { createSigningDraft, importSigningDraft } from '../draft.js';
 import { countersignTransaction, finalizeTransactionHash, getSponsorSigningBytes, getTransactionSigningBytes, signAndFinalize, signCoinTXN, signWithKey } from '../finalize.js';
 
 const network = { networkName: 'kal_proto' as const, genesisHash: '03'.repeat(32) };
-const alice = FalconWallet.generate(network);
-const bob = FalconWallet.generate(network);
-const sponsor = FalconWallet.generate(network);
+const chainId = deriveChainId(network.networkName, network.genesisHash);
+const alice = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+const bob = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+const sponsor = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
 const members = [alice, bob, sponsor];
-const context = { chainId: alice.chainId, validatorVersion: 200044 };
+const context = { chainId, validatorVersion: 200044 };
 const times = { timestamp: { seconds: 100n, nanos: 743 }, expiresAt: { seconds: 172900n, nanos: 945 } };
 const two = create(WalletPolicySchema, {
   members: members.map((w, classId) => ({ classId, walletAddress: bs58.decode(w.walletAddress) })),
@@ -62,7 +66,7 @@ describe('detached signing drafts', () => {
     expect(resumed.signingBytes()).toEqual(bytes);
     expect(resumed.transaction().base!.expiresAt).toMatchObject(times.expiresAt);
     expect(() => importSigningDraft(snapshot, { context: { chainId: new Uint8Array(32), validatorVersion: 200044 } })).toThrow('chainId');
-    expect(() => importSigningDraft(snapshot, { context: { chainId: alice.chainId, validatorVersion: 200043 } })).toThrow('compatible');
+    expect(() => importSigningDraft(snapshot, { context: { chainId, validatorVersion: 200043 } })).toThrow('compatible');
     for (const tamper of ['change', 'remove']) {
       const altered = draft.transaction();
       if (tamper === 'change') altered.base!.expiresAt!.nanos++;
@@ -77,13 +81,13 @@ describe('detached signing drafts', () => {
     expect(signed.auth!.signature).toEqual([new Uint8Array()]);
     expect(signed.auth!.publicKey[0]!.witnesses.map(p => p.slot)).toEqual([0, 1]);
     for (const { slot, signature } of signed.auth!.publicKey[0]!.witnesses) {
-      expect(verifyFalconSignature(members[slot]!.rawPublicKey, bytes, signature)).toBe(true);
+      expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, members[slot]!.rawPublicKey, bytes, signature)).toBe(true);
     }
     const oldHash = signed.base!.hash;
     delete signed.base!.expiresAt;
     finalizeTransactionHash(signed, context);
     expect(signed.base!.hash).not.toEqual(oldHash);
-    expect(verifyFalconSignature(alice.rawPublicKey, getTransactionSigningBytes(signed, context), signed.auth!.publicKey[0]!.witnesses[0]!.signature)).toBe(false);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, alice.rawPublicKey, getTransactionSigningBytes(signed, context), signed.auth!.publicKey[0]!.witnesses[0]!.signature)).toBe(false);
   });
 
   it('enforces satisfied singleton precedence on actual slots before prompting', async () => {
@@ -112,7 +116,7 @@ describe('detached signing drafts', () => {
     const signed = await draft.finalizeSponsored(sponsor, 7n);
     expect(signed.base!.signature).toBeUndefined();
     expect(signed.base!.publicKey!.witnesses.map(w => w.slot)).toEqual([0, 1]);
-    expect(verifyFalconSignature(sponsor.rawPublicKey, getSponsorSigningBytes(signed, context), signed.base!.feePayer!.signature)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, sponsor.rawPublicKey, getSponsorSigningBytes(signed, context), signed.base!.feePayer!.signature)).toBe(true);
     const single = create(MintTXNSchema, { base: { ...transactionContextFields(MintTXNSchema.typeName, context), ...times,
       publicKey: { walletAddress: bs58.decode(alice.address) } } });
     await expect(signAndFinalize(single, alice, context)).rejects.toThrow('qualifying multisig');
@@ -146,7 +150,7 @@ describe('detached signing drafts', () => {
     const spoof = { publicKey: 'unverified', walletAddress: alice.address, sign: bob.sign.bind(bob) };
     await expect(signAndFinalize(registration(two), { ...real, members: [
       { slot: 0, signer: spoof }, real.members[1]!
-    ] }, context)).rejects.toThrow(/Falcon-1024 public key/);
+    ] }, context)).rejects.toThrow(/PQC public key/);
     await expect(signCoinTXN(coin(false), [{ ...real, members: [
       real.members[0]!, { slot: 1, signer: { ...spoof, publicKey: bob.publicKey, walletAddress: bob.address, sign: alice.sign.bind(alice) } }
     ] }], context)).rejects.toThrow('invalid Falcon signature');

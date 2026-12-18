@@ -6,9 +6,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ValidatorHeartbeatSchema, ValidatorRegistrationSchema } from '../../../proto/generated/txn_pb.js';
 import { ValidatorService } from '../../../proto/generated/validator_pb.js';
+import { KEY_ALGORITHM, verifyPqcSignature } from '../../shared/crypto/pqc-algorithms.js';
+import { decodeWalletAddress } from '../../shared/crypto/wallet-address.js';
+import { deriveMerkleWalletAddress } from '../../shared/crypto/wallet-merkle.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
 import { bytesToHex } from '../../shared/utils/byte-utils.js';
 import { getTransactionSigningBytes, signAndFinalize } from '../../sign/finalize.js';
-import { decodeWalletAddress, deriveFalconAddress, FalconWallet, verifyFalconSignature } from '../../wallet-creation/falcon.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import {
   attachGeneratedSignature, buildValidatorHeartbeatTXN, buildValidatorRegistrationTXN,
   createValidatorHeartbeatTXN, createValidatorRegistrationTXN, sendValidatorHeartbeatTXN, sendValidatorRegistrationTXN,
@@ -19,8 +23,9 @@ vi.unmock('@connectrpc/connect');
 vi.unmock('@connectrpc/connect-web');
 
 const network = { networkName: 'kal_main', genesisHash: '47'.repeat(32) } as const;
-const owner = FalconWallet.generate(network);
-const operator = FalconWallet.generate({ ...network, variant: 2 });
+const chainId = deriveChainId(network.networkName, network.genesisHash);
+const owner = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024 }), { chainId });
+const operator = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024 }), { chainId });
 
 const KALX = 'KALXvxhUMJERCse4e6b2jeXFkcqqpiUByQQckvPZm4szmF3Ao';
 const OPTIONS = {
@@ -174,8 +179,8 @@ describe('ValidatorRegistration', () => {
   it('binds the same assignment bytes to two independent Falcon proofs and hashes both', async () => {
     const txn = await createValidatorRegistrationTXN(REG_INPUT, owner, operator, OPTIONS);
     const bytes = getTransactionSigningBytes(txn, { chainId: owner.chainId });
-    expect(verifyFalconSignature(owner.rawPublicKey, bytes, txn.base!.signature!)).toBe(true);
-    expect(verifyFalconSignature(operator.rawPublicKey, bytes, txn.generatedSignature)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, owner.rawPublicKey, bytes, txn.base!.signature!)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, operator.rawPublicKey, bytes, txn.generatedSignature)).toBe(true);
     expect(txn.generatedSignature).toHaveLength(1280);
     const copy = clone(ValidatorRegistrationSchema, txn);
     delete copy.base!.hash;
@@ -184,10 +189,19 @@ describe('ValidatorRegistration', () => {
 
   it('refuses mismatched owner, same-key alias, and cross-chain operator', async () => {
     await expect(buildValidatorRegistrationTXN(withValidator({ publicKey: operator.walletAddress }), OPTIONS)).rejects.toThrow('owner');
-    const alias = { ...operator, chainId: owner.chainId, rawPublicKey: owner.rawPublicKey, sign: owner.sign.bind(owner),
-      walletHash: 2, walletAddress: bs58.encode(deriveFalconAddress(owner.rawPublicKey, 2)) };
+    const alias = {
+      publicKey: owner.publicKey,
+      algorithm: owner.algorithm,
+      merkleRoot: owner.merkleRoot,
+      chainId: owner.chainId,
+      rawPublicKey: owner.rawPublicKey,
+      sign: owner.sign.bind(owner),
+      walletHash: 2,
+      walletAddress: bs58.encode(deriveMerkleWalletAddress(owner.merkleRoot, 2))
+    };
     await expect(createValidatorRegistrationTXN({ ...REG_INPUT, generatedPublicKey: alias.walletAddress }, owner, alias, OPTIONS)).rejects.toThrow('distinct underlying keys');
-    const other = FalconWallet.generate({ ...network, genesisHash: '77'.repeat(32) });
+    const otherChainId = deriveChainId(network.networkName, '77'.repeat(32));
+    const other = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024 }), { chainId: otherChainId });
     await expect(createValidatorRegistrationTXN({ ...REG_INPUT, generatedPublicKey: other.walletAddress }, owner, other, OPTIONS)).rejects.toThrow('trusted target chain');
   });
 
@@ -212,7 +226,7 @@ describe('ValidatorRegistration', () => {
     const hb = await createValidatorHeartbeatTXN(HB_INPUT, operator, OPTIONS);
     expect(hb.base?.publicKey?.walletAddress).toEqual(decodeWalletAddress(operator.walletAddress));
     expect(hb.base?.nonce).toBe(9n);
-    expect(verifyFalconSignature(operator.rawPublicKey, getTransactionSigningBytes(hb, { chainId: operator.chainId }), hb.base!.signature!)).toBe(true);
+    expect(verifyPqcSignature(KEY_ALGORITHM.FN_DSA_1024, operator.rawPublicKey, getTransactionSigningBytes(hb, { chainId: operator.chainId }), hb.base!.signature!)).toBe(true);
     expect(await sendValidatorHeartbeatTXN(hb, { transport })).toBe(bytesToHex(hb.base!.hash!));
     expect(registrationRpc).toHaveBeenCalledOnce();
     expect(heartbeatRpc).toHaveBeenCalledOnce();
@@ -232,7 +246,7 @@ describe('ValidatorRegistration', () => {
     const txn = await buildValidatorRegistrationTXN(REG_INPUT, { ...OPTIONS, grpcConfig });
     await signAndFinalize(txn, owner);
     const badMetadata = { walletAddress: owner.walletAddress, walletHash: owner.walletHash, rawPublicKey: owner.rawPublicKey,
-      chainId: owner.chainId, variant: 1 as never };
+      chainId: owner.chainId, algorithm: KEY_ALGORITHM.FN_DSA_512 as never };
     await expect(attachGeneratedSignature(txn, badMetadata, operator)).rejects.toThrow();
     txn.generatedPublicKey!.single = Uint8Array.of(1);
     await expect(attachGeneratedSignature(txn, owner, operator)).rejects.toThrow('single-key');

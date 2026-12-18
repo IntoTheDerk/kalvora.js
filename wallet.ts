@@ -1,20 +1,20 @@
 /**
  * kalvora.js/wallet — the wallet and key surface of kalvora.js on its own.
  *
- * Offline Falcon key generation, HD account recovery, backup, signing,
- * address encoding and legacy Ed wallet tooling. Use it where
+ * Offline Multi-PQC key generation, HD account recovery, backup, signing,
+ * Merkle wallet address encoding and legacy Ed wallet tooling. Use it where
  * a Kalvora key or address is all you need, such as a browser custody layer.
  *
- * Falcon HD recovery is specified in docs/guides/falcon-hd.md. Historical Ed25519
- * and Ed448 derivation is specified in docs/guides/hd-derivation.md.
+ * Multi-PQC HD recovery is specified in docs/guides/multi-pqc-hd.md. Historical
+ * Ed25519 and Ed448 derivation is specified in docs/guides/hd-derivation.md.
  *
  * Everything here is also exported, unchanged, from the main `kalvora.js`
  * entry.
  */
 
-export * from './src/wallet-creation/falcon.js';
 export * from './src/wallet-creation/pqc.js';
 export * from './src/shared/crypto/pqc-algorithms.js';
+export * from './src/shared/crypto/wallet-address.js';
 export * from './src/shared/crypto/wallet-merkle.js';
 
 export {

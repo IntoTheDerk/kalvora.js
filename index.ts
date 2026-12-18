@@ -174,8 +174,8 @@ export {
 } from './src/sign/resources.js';
 export { pinNetwork } from './src/client/networks.js';
 export * from './src/shared/crypto/pqc-algorithms.js';
+export * from './src/shared/crypto/wallet-address.js';
 export * from './src/shared/crypto/wallet-merkle.js';
-export * from './src/wallet-creation/falcon.js';
 export * from './src/wallet-creation/pqc.js';
 export * from './src/wallet-registration/index.js';
 

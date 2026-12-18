@@ -7,8 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { APIService, TokenFeeInfoSchema } from '../../../proto/generated/kal_api_pb.js';
 import { CoinTXNSchema, type CoinTXN } from '../../../proto/generated/txn_pb.js';
+import { KEY_ALGORITHM } from '../../shared/crypto/pqc-algorithms.js';
+import { ZERO_LEAF_SALT } from '../../shared/crypto/wallet-merkle.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
-import { FalconWallet } from '../../wallet-creation/falcon.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import { createMultisigWallet, type MultisigClassPolicy } from '../../wallet-registration/multisig.js';
 import { assembleMultisigTransfer, assertMultisigTransferCurrent, prepareMultisigTransfer, quoteMultisigTransfer,
   signMultisigTransfer, verifyMultisigTransferWitness, type MultisigTransferTerms } from '../multisig.js';
@@ -17,6 +20,7 @@ import { createCoinTXN } from '../transaction.js';
 vi.unmock('@connectrpc/connect');
 vi.unmock('@connectrpc/connect-web');
 const network = { networkName: 'kal_proto' as const, genesisHash: 'ab'.repeat(32) };
+const networkChainId = deriveChainId(network.networkName, network.genesisHash);
 const vector = JSON.parse(readFileSync(new URL('./fixtures/policy-transfer.json', import.meta.url), 'utf8')) as {
   chainId: string; terms: Omit<MultisigTransferTerms, 'chainId'> & {walletAddress: string}; memberAddresses: string[];
   policy: MultisigClassPolicy; unsigned: string; witnesses: {slot: number; publicKey: string; signature: string}[]; signed: string; transactionHash: string;
@@ -33,7 +37,7 @@ describe('detached native policy wallet Coin approvals', () => {
     expect(Buffer.from(prepared.signingBytes).toString('base64')).toBe(vector.unsigned);
     expect(verifyMultisigTransferWitness(wallet, terms, witnesses[0]!)).toBe(true);
     expect(verifyMultisigTransferWitness(wallet, terms, witnesses[1]!)).toBe(false);
-    await expect(assembleMultisigTransfer(wallet, terms, [...witnesses].reverse())).rejects.toThrow(/Invalid Falcon-1024 public key length/);
+    await expect(assembleMultisigTransfer(wallet, terms, [...witnesses].reverse())).rejects.toThrow(/PQC public key/);
     expect(() => assertMultisigTransferCurrent(terms)).toThrow('ten-minute');
   });
 
@@ -56,27 +60,32 @@ describe('detached native policy wallet Coin approvals', () => {
   });
 
   it('signs on the selected member device and rejects expired terms, changed networks and late signing callbacks', async () => {
-    const alice = FalconWallet.generate(network), bob = FalconWallet.generate(network);
+    const alice = Object.assign(PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT }), { chainId: networkChainId });
+    const bob = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
     const created = createMultisigWallet([alice.publicKey,bob.publicKey], 2);
-    const live = { ...terms, walletAddress:created.address, chainId:alice.chainId, timestampMs:Date.now() };
+    const live = { ...terms, walletAddress:created.address, chainId:networkChainId, timestampMs:Date.now() };
     const witness = await signMultisigTransfer(created, live, alice);
     expect(verifyMultisigTransferWitness(created, live, witness)).toBe(true);
     await expect(signMultisigTransfer(created, { ...live,chainId:'ee'.repeat(32) },alice)).rejects.toThrow('chainId');
     await expect(signMultisigTransfer(created, { ...live,timestampMs:terms.timestampMs },alice)).rejects.toThrow('ten-minute');
     const now = vi.spyOn(Date,'now').mockReturnValue(live.timestampMs);
     try {
-      await expect(signMultisigTransfer(created,live,{ ...alice, sign:bytes => {
-        now.mockReturnValue(live.timestampMs+600001); return alice.sign(bytes);
-      } })).rejects.toThrow('ten-minute');
+      await expect(signMultisigTransfer(created,live,{
+        publicKey: alice.publicKey, walletAddress: alice.walletAddress, chainId: networkChainId,
+        sign: bytes => {
+          now.mockReturnValue(live.timestampMs+600001); return alice.sign(bytes);
+        }
+      })).rejects.toThrow('ten-minute');
     } finally {now.mockRestore();}
   });
 
   it('uses the same exact terms across two days and rejects a changed deadline', async () => {
-    const alice = FalconWallet.generate(network), bob = FalconWallet.generate(network);
+    const alice = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+    const bob = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
     const treasury = createMultisigWallet([alice.publicKey, bob.publicKey], 2);
     const timestamp = { seconds: 1728000000n, nanos: 123456789 };
     const expiresAt = { seconds: timestamp.seconds + 3n * 86400n, nanos: 123456788 };
-    const draft = { ...terms, chainId: alice.chainId, validatorVersion: 200044, walletAddress: treasury.address,
+    const draft = { ...terms, chainId: networkChainId, validatorVersion: 200044, walletAddress: treasury.address,
       timestampMs: Number(timestamp.seconds) * 1000 + 123, timestamp, expiresAt };
     const now = vi.spyOn(Date, 'now').mockReturnValue(draft.timestampMs);
     try {
@@ -96,7 +105,8 @@ describe('detached native policy wallet Coin approvals', () => {
   });
 
   it('builds and signs a mixed treasury Coin with an empty treasury slot and the wallet nonce', async () => {
-    const a = FalconWallet.generate(network), b = FalconWallet.generate(network);
+    const a = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+    const b = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
     const wallet = createMultisigWallet([a.publicKey, b.publicKey], 2);
     const members = wallet.memberAddresses.map((address, slot) => ({ slot, signer: address === a.address ? a : b }));
     const token = create(TokenFeeInfoSchema, { contractId: KALVORA_NATIVE_TOKEN, denomination: '1', rate: '1000000000000000000', authorized: true });
@@ -114,7 +124,7 @@ describe('detached native policy wallet Coin approvals', () => {
       { publicKey: treasury, amount: '7', feePercent: '100' },
       { signer: { policy: wallet.policy, walletHash: 1, members }, amount: '1', nonce: 4n, feePercent: '0' }
     ], [{ to: a.address, amount: '8' }], token.contractId, { needsInitialization: false }, '',
-    { transport, transactionContext: { chainId: a.chainId, validatorVersion: 200044 } },
+    { transport, transactionContext: { chainId: networkChainId, validatorVersion: 200044 } },
     { tokenInfoMap: new Map([[token.contractId, token]]), timestamp, expiresAt });
     expect(transaction.base?.publicKey?.governanceAuth).toEqual(new TextEncoder().encode(treasury));
     expect(transaction.base?.expiresAt).toMatchObject(expiresAt);
@@ -125,7 +135,8 @@ describe('detached native policy wallet Coin approvals', () => {
   });
 
   it('quotes only the finalized policy with its own next nonce, eligible fee witnesses and adequate balance', async () => {
-    const a = FalconWallet.generate(network), b = FalconWallet.generate({ ...network,variant:2 });
+    const a = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
+    const b = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, leafSalt: ZERO_LEAF_SALT });
     const created = createMultisigWallet([a.publicKey,b.publicKey],2);
     const members = new Map([a,b].map(key=>[key.walletAddress,key]));
     const token = create(TokenFeeInfoSchema,{ contractId:KALVORA_NATIVE_TOKEN,authorized:true,denomination:'1000000000',rate:'1000000000000000000' });
@@ -141,8 +152,8 @@ describe('detached native policy wallet Coin approvals', () => {
         if(address===created.address) return registered ? { policyHash:1,identity:{ case:'policy',value:created.policy } } : {};
         const key = members.get(address)!;
         return {
-          keys: [{ algorithm: key.variant, rawPublicKey: key.rawPublicKey }],
-          identity: { case: 'falcon', value: { rawPublicKey: key.rawPublicKey, variant: key.variant } }
+          merkleRoot: key.merkleRoot,
+          keys: [{ algorithm: key.algorithm, rawPublicKey: key.rawPublicKey }]
         };
       },
       nonce:({ walletAddress })=>{ expect(bs58.encode(walletAddress)).toBe(created.address); return { nonce:8n }; },
@@ -164,7 +175,7 @@ describe('detached native policy wallet Coin approvals', () => {
         return { balance: recipientBalance, denomination: token.denomination, rate: token.rate };
       }
     }));
-    const config = { transport,transactionContext:{ chainId:a.chainId } };
+    const config = { transport,transactionContext:{ chainId:networkChainId } };
     const got = await quoteMultisigTransfer(created,terms.recipient,'11',config);
     expect(got.nonce).toBe('9');expect(got.walletAddress).toBe(created.address);
     expect(BigInt(got.feeAmountParts)).toBeGreaterThan(0n);

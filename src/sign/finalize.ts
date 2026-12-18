@@ -33,8 +33,7 @@ import {
   type WalletPolicy
 } from '../../proto/generated/txn_pb.js';
 import { getSchemaForTypeName } from '../adapter/serialization.js';
-import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
-import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import { decodePqcPublicKey } from '../adapter/signing-account.js';
 import {
   isCanonicalPqcPublicKey,
   isCanonicalPqcSignature,
@@ -45,6 +44,7 @@ import {
   verifyPqcSignature
 } from '../shared/crypto/pqc-algorithms.js';
 import { createTransactionHash, signTransactionData } from '../shared/crypto/signature-utils.js';
+import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/wallet-address.js';
 import {
   deriveMerkleWalletAddress,
   verifyDirectKeyBinding,
@@ -69,14 +69,10 @@ export interface PolicySigner {
 export type TransactionSigner = KalvoraSigner | PolicySigner;
 
 export function resolveSignerAlgorithm(signer: KalvoraSigner): SupportedKeyAlgorithm {
-  const candidate = signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined);
-  if (!isSupportedKeyAlgorithm(candidate)) {
-    throw new Error(`Unsupported or missing signer KeyAlgorithm: ${String(candidate)}`);
+  if (!isSupportedKeyAlgorithm(signer.algorithm)) {
+    throw new Error(`Unsupported or missing signer KeyAlgorithm: ${String(signer.algorithm)}`);
   }
-  if (signer.algorithm !== undefined && signer.variant !== undefined && signer.algorithm !== signer.variant) {
-    throw new Error('Signer KeyAlgorithm does not match its FalconVariant');
-  }
-  return candidate;
+  return signer.algorithm;
 }
 
 function qualifyingSigner(signer: TransactionSigner | null): boolean {
@@ -98,7 +94,8 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
     throw new Error('Signer chainId does not match the transaction');
   }
   const algorithm = resolveSignerAlgorithm(signer);
-  const raw = signer.rawPublicKey?.slice() ?? (signer.publicKey.length >= 2400 ? decodeFalconPublicKey(signer.publicKey) : undefined);
+  const raw = signer.rawPublicKey?.slice()
+    ?? (!signer.publicKey.includes('_') ? decodePqcPublicKey(signer.publicKey, algorithm).rawPublicKey : undefined);
   if (requireKey && !raw) throw new Error('A PQC public key is required to verify this proof');
   if (raw) {
     if (!isCanonicalPqcPublicKey(algorithm, raw)) {
@@ -127,9 +124,6 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
       if (bs58.encode(deriveMerkleWalletAddress(pqc.merkleRoot, hash)) !== signer.walletAddress) {
         throw new Error('Signer key does not match its wallet address');
       }
-    } else if (signer.algorithm === undefined && (algorithm === KEY_ALGORITHM.FN_DSA_512 || algorithm === KEY_ALGORITHM.FN_DSA_1024)) {
-      const hash = signer.walletHash ?? selectedWalletHash(raw, signer.walletAddress);
-      if (bs58.encode(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
     }
   }
   const signature = (await signer.sign(bytes.slice())).slice();
@@ -162,15 +156,17 @@ async function signRegistered(key: PublicKey, signer: TransactionSigner, bytes: 
     const member = policy.members[slot];
     if (!member) throw new Error('Unknown policy member slot');
     let normalizedSigner = memberSigner;
-    if (requireKey || (memberSigner.algorithm === undefined && memberSigner.variant === undefined)) {
-      const raw = memberSigner.rawPublicKey ?? decodeFalconPublicKey(memberSigner.publicKey);
+    if (requireKey || memberSigner.algorithm === undefined) {
+      const decoded = memberSigner.rawPublicKey
+        ? { rawPublicKey: memberSigner.rawPublicKey, algorithm: memberSigner.algorithm ?? KEY_ALGORITHM.FN_DSA_1024 }
+        : decodePqcPublicKey(memberSigner.publicKey, memberSigner.algorithm);
       if (requireKey) {
-        const encoded = bs58.encode(raw);
+        const encoded = bs58.encode(decoded.rawPublicKey);
         if (seen.has(encoded)) throw new Error('Policy members must control distinct Falcon keys');
         seen.add(encoded);
       }
-      if (memberSigner.algorithm === undefined && memberSigner.variant === undefined) {
-        normalizedSigner = { ...memberSigner, variant: falconVariantFromKey(raw) };
+      if (memberSigner.algorithm === undefined) {
+        normalizedSigner = { ...memberSigner, algorithm: decoded.algorithm };
       }
     }
     return create(WalletWitnessSchema, { slot, signature: await singleProof(normalizedSigner, member.walletAddress, bytes, chainId, requireKey) });
