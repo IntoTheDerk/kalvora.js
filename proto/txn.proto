@@ -27,6 +27,8 @@ service TXNService{
     rpc Allowance(AllowanceTXN) returns (google.protobuf.Empty);
     rpc ProposalCancel(ProposalCancelTXN) returns (google.protobuf.Empty);
     rpc RegisterWallet(WalletRegistration) returns (google.protobuf.Empty);
+    rpc ActivateWalletKey(ActivateWalletKeyTXN) returns (google.protobuf.Empty);
+    rpc UpdateWalletKeys(UpdateWalletKeysTXN) returns (google.protobuf.Empty);
 }
 
 enum TXN_STATUS{
@@ -105,6 +107,8 @@ enum TRANSACTION_TYPE
     ALLOWANCE_TYPE = 23;       
     PROPOSAL_CANCEL_TYPE = 24;
     REGISTER_WALLET_TYPE = 25;
+    ACTIVATE_WALLET_KEY_TYPE = 26;
+    UPDATE_WALLET_KEYS_TYPE = 27;
 }
 //ENUMS
 enum LANGUAGE{
@@ -331,6 +335,7 @@ message BaseTXN{
     // Optional inclusive UTC deadline signed by the multisig wallet members.
     // When absent, the normal ten-minute timestamp window applies.
     google.protobuf.Timestamp expires_at = 19;
+    KeyAlgorithm signature_algorithm = 20;
 }
 //A third party (sponsor) that agrees to pay the fees for a txn the user already signed.
 //The sponsor signs the entire user-signed txn (user signature included) and provides their
@@ -339,6 +344,7 @@ message FeePayer{
     PublicKey public_key = 1; // Registered single-key sponsor wallet.
     bytes signature = 2;      //sponsor's signature over the user-signed txn (hash + this signature cleared)
     uint64 nonce = 3;         //sponsor's own nonce (replay protection on the sponsor wallet)
+    KeyAlgorithm signature_algorithm = 4;
 }
 message PublicKey{
     // Historical wire fields. Fresh-genesis validators reject single and multi.
@@ -371,6 +377,34 @@ enum WalletHash {
     SHAKE256_2048 = 10;
     SHAKE256_4096 = 11;
 }
+enum KeyAlgorithm {
+    KEY_ALGO_UNSPECIFIED = 0;
+    FN_DSA_512 = 1;
+    FN_DSA_1024 = 2;
+    ML_DSA_44 = 3;
+    ML_DSA_65 = 4;
+    ML_DSA_87 = 5;
+    SLH_DSA_SHA2_128S = 6;
+    SLH_DSA_SHA2_192S = 7;
+    SLH_DSA_SHA2_128F = 8;
+    SLH_DSA_SHA2_256S = 9;
+}
+message PublicKeyEntry {
+    KeyAlgorithm algorithm = 1;
+    bytes raw_public_key = 2;
+}
+message DirectKeyBinding {
+    PublicKeyEntry key = 1;
+    bytes binding_nonce = 2;
+    bytes ownership_signature = 3;
+}
+message MultiKeyRegistration {
+    bytes merkle_root = 1;
+    PublicKeyEntry initial_key = 2;
+    bytes leaf_salt = 3;
+    uint32 leaf_index = 4;
+    repeated bytes merkle_proof = 5;
+}
 message FalconPublicKey {
     FalconVariant variant = 1;
     bytes raw_public_key = 2;
@@ -395,12 +429,31 @@ message WalletPolicy {
     repeated WalletPattern patterns = 2;
 }
 message WalletRegistration {
+    reserved 3;
+    reserved "falcon";
     BaseTXN base = 1;
     WalletHash wallet_hash = 2;
     oneof identity {
-        FalconPublicKey falcon = 3;
         WalletPolicy policy = 4;
+        MultiKeyRegistration multi_pqc = 5;
     }
+}
+// Self-signed only (excluded from GovernanceTXN child execution).
+message ActivateWalletKeyTXN {
+    BaseTXN base = 1;
+    PublicKeyEntry key = 2;
+    bytes leaf_salt = 3;
+    uint32 leaf_index = 4;
+    repeated bytes merkle_proof = 5;
+}
+// Self-signed only (excluded from GovernanceTXN child execution).
+message UpdateWalletKeysTXN {
+    BaseTXN base = 1;
+    optional bytes new_merkle_root = 2;
+    bool clear_merkle_root = 3;
+    repeated DirectKeyBinding add_keys = 4;
+    repeated DirectKeyBinding rotate_keys = 5;
+    repeated KeyAlgorithm remove_algorithms = 6;
 }
 message GovernanceAuth
 {
@@ -456,6 +509,7 @@ message TransferAuthentication
     repeated uint64 nonce = 3;
     repeated bytes allowance_address = 4;
     repeated uint64 allowance_nonce = 5;
+    repeated KeyAlgorithm signature_algorithm = 6;
 }
 message InputTransfers
 {
@@ -588,6 +642,7 @@ message SmartContractTXN{
     LANGUAGE language = 3;
     repeated string functions = 5;
     //repeated string dependencies = 6;
+    bool allow_delegate_call = 8;
 }
 message Parameters
 {
@@ -619,6 +674,7 @@ message SmartContractInstantiateTXN{
     uint32 instance = 3;
     repeated Parameters parameters = 4;
     repeated SmartContractAllowance allowances = 5;
+    bool allow_delegate_call = 6;
 }
 message AttestationKey {
     uint64 version = 1;
@@ -652,6 +708,7 @@ message ValidatorRegistration{
     bool register = 3;
     PublicKey generated_public_key = 4; // Registered operational wallet for this assignment.
     bytes generated_signature = 5;      // Operator co-signature over the same unsigned assignment as the owner.
+    KeyAlgorithm generated_signature_algorithm = 6;
 }
 message ValidatorHeartbeat{
     BaseTXN base = 1;
@@ -722,6 +779,7 @@ enum GovernanceChildDisposition {
     // One compact marker at the first sibling covers an intrinsically
     // oversized approved branch. No sibling executes or pays a fee.
     GOVERNANCE_CHILD_GROUP_OUTPUT_TOO_LARGE = 8;
+    GOVERNANCE_CHILD_GROUP_RESOURCE_LIMIT = 9;
 }
 
 message GovernanceChildOutcome {
@@ -733,7 +791,7 @@ message GovernanceChildOutcome {
     GovernanceChildDisposition disposition = 6;
     // Present only for a child with an ordinary TXNStatusFees receipt.
     optional uint32 receipt_index = 7;
-    // Present only on GROUP_OUTPUT_TOO_LARGE. The marker covers this exact
+    // Present only on terminal group outcomes. The marker covers this exact
     // ordered sibling group, including siblings without individual outcomes.
     optional uint32 terminal_group_child_count = 8;
     optional bytes terminal_group_sha256 = 9;
@@ -769,6 +827,8 @@ message TXNS{
     repeated ProposalCancelTXN proposal_cancel_txns = 28;
     repeated GovernanceChildOutcome governance_child_outcomes = 29;
     repeated WalletRegistration wallet_registrations = 30;
+    repeated ActivateWalletKeyTXN activate_wallet_key_txns = 31;
+    repeated UpdateWalletKeysTXN update_wallet_keys_txns = 32;
 }
 
 message Token{
@@ -848,6 +908,8 @@ message TXNWrapper{
         AllowanceTXN allowance_txn = 23;
         ProposalCancelTXN proposal_cancel_txn = 28;
         WalletRegistration wallet_registration = 32;
+        ActivateWalletKeyTXN activate_wallet_key_txn = 33;
+        UpdateWalletKeysTXN update_wallet_keys_txn = 34;
     }
     
     TRANSACTION_TYPE txn_type = 24;

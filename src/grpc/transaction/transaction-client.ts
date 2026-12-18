@@ -107,7 +107,9 @@ const TXN_TYPE_TO_RPC: Record<string, keyof Client<typeof TXNService>> = {
   'kal_txn.BurnSBTTXN':                    'burnSBT',
   'kal_txn.AllowanceTXN':                  'allowance',
   'kal_txn.ProposalCancelTXN':             'proposalCancel',
-  'kal_txn.WalletRegistration':            'registerWallet'
+  'kal_txn.WalletRegistration':            'registerWallet',
+  'kal_txn.ActivateWalletKeyTXN':          'activateWalletKey',
+  'kal_txn.UpdateWalletKeysTXN':           'updateWalletKeys'
 };
 
 function toHex(bytes: Uint8Array): string {
@@ -152,7 +154,12 @@ class TransactionClientImpl implements TransactionClient {
     }
     const hash = toHex(base.hash);
     if (this.transactionContext) assertTransactionContext(txn, this.transactionContext);
-    if (this.transactionContext || base.publicKey?.walletAddress || typeName === 'kal_txn.WalletRegistration') assertRegisteredSubmission(txn);
+    if (this.transactionContext || base.publicKey?.walletAddress ||
+        typeName === 'kal_txn.WalletRegistration' ||
+        typeName === 'kal_txn.ActivateWalletKeyTXN' ||
+        typeName === 'kal_txn.UpdateWalletKeysTXN') {
+      assertRegisteredSubmission(txn);
+    }
     assertSubmissionTime(txn, this.transactionContext);
 
     // All TXNService methods are unary with the same signature: (input) => Empty

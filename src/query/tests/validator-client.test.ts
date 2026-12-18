@@ -17,10 +17,12 @@ import {
   type ValidatorSyncRequest
 } from '../../../proto/generated/validator_pb.js';
 import { KalvoraRpcError } from '../../grpc/errors.js';
+import { KEY_ALGORITHM, verifyPqcSignature } from '../../shared/crypto/pqc-algorithms.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { KeyPairSigner, type KalvoraSigner } from '../../sign/signer.js';
 import { ED25519_TEST_KEYS, ED448_TEST_KEYS } from '../../test-utils/index.js';
 import { KEY_TYPE, createWallet, generateMnemonicPhrase } from '../../wallet-creation/index.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import { ValidatorQueryClient, createValidatorQueryClient } from '../validator-client.js';
 
 vi.unmock('@connectrpc/connect');
@@ -196,6 +198,18 @@ describe('ValidatorQueryClient', () => {
       expect(req.publicKey?.single).toEqual(new Uint8Array([...ascii('B_'), ...bs58.decode(ALICE448.address)]));
       expect(req.signature).toHaveLength(114);
       expect(verifySigned(CheckpointInfoRequestSchema, req)).toBe(true);
+    });
+
+    it('sets signatureAlgorithm and signs with a PqcKey', async () => {
+      const pqc = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_44, networkName: 'kal_proto', genesisHash: '11'.repeat(32) });
+      const { requests, query } = capturing();
+      await query.getCheckpointInfo(pqc, new Date(1_700_000_000_000));
+      const req = requests[0]!;
+      expect(req.publicKey?.walletAddress).toEqual(bs58.decode(pqc.walletAddress));
+      expect(req.signatureAlgorithm).toBe(KEY_ALGORITHM.ML_DSA_44);
+      const unsigned = clone(CheckpointInfoRequestSchema, req);
+      unsigned.signature = new Uint8Array(0);
+      expect(verifyPqcSignature(KEY_ALGORITHM.ML_DSA_44, pqc.rawPublicKey, toBinary(CheckpointInfoRequestSchema, unsigned), req.signature)).toBe(true);
     });
 
     it('signs with a freshly generated HD wallet', async () => {

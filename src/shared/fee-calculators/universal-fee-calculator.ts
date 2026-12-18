@@ -6,8 +6,9 @@
 import { toBinary } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
-import { CONTRACT_FEE_TYPE, type WalletRegistration } from '../../../proto/generated/txn_pb.js';
+import { CONTRACT_FEE_TYPE, type KeyAlgorithm, type WalletRegistration } from '../../../proto/generated/txn_pb.js';
 import type {
+  ActivateWalletKeyTXN,
   CoinTXN,
   MintTXN,
   ItemizedMintTXN,
@@ -26,6 +27,7 @@ import type {
   BurnSBTTXN,
   AllowanceTXN,
   ProposalCancelTXN,
+  UpdateWalletKeysTXN,
   ValidatorRegistration,
   ValidatorHeartbeat,
   ProposalResult,
@@ -35,13 +37,14 @@ import type {
 import type { PublicKey } from '../../../proto/generated/txn_pb.js';
 import { getTokenFeeInfo } from '../../api/handler/token-info/service.js';
 import { getBalance } from '../../api/validator/balance/service.js';
-import { getBaseFee, type EnhancedBaseFeeResponse } from '../../api/validator/base-fee/service.js';
+import { getBaseFee, type BaseFeeRequestOptions, type EnhancedBaseFeeResponse } from '../../api/validator/base-fee/service.js';
 import { assertAuthenticationBudget } from '../../sign/resources.js';
 import type { 
   AmountInput,
   GRPCConfig
 } from '../../types/index.js';
 import { decodeRecipientAddress } from '../crypto/address-utils.js';
+import { isSupportedKeyAlgorithm } from '../crypto/pqc-algorithms.js';
 import { logger } from '../monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../network/constants.js';
 import { 
@@ -81,6 +84,8 @@ export type TransactionMessage =
   | ProposalCancelTXN
   | ValidatorRegistration
   | WalletRegistration
+  | ActivateWalletKeyTXN
+  | UpdateWalletKeysTXN
   | ValidatorHeartbeat
   | ProposalResult
   | RequiredVersion;
@@ -216,6 +221,8 @@ function extractTransactionTypeFromProtoObject(protoObject: TransactionMessage):
   try {
     const typeName = (protoObject as { $typeName?: string }).$typeName;
     if (typeName === 'kal_txn.WalletRegistration') return TRANSACTION_TYPE.REGISTER_WALLET_TYPE;
+    if (typeName === 'kal_txn.ActivateWalletKeyTXN') return TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE;
+    if (typeName === 'kal_txn.UpdateWalletKeysTXN') return TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE;
     if (typeName === 'kal_txn.CoinTXN') return TRANSACTION_TYPE.COIN_TYPE;
     if (typeName === 'kal_txn.MintTXN') return TRANSACTION_TYPE.MINT_TYPE;
     if (typeName === 'kal_txn.ItemizedMintTXN') return TRANSACTION_TYPE.ITEM_MINT_TYPE;
@@ -485,7 +492,41 @@ async function calculateNetworkFee(
   if (!base) throw new Error('A fee quote requires a base envelope');
   const quoteKeys = copy.$typeName === 'kal_txn.CoinTXN' ? (copy.auth?.publicKey ?? []) : (base.publicKey ? [base.publicKey] : []);
   const additional = base.feePayer?.publicKey ?? (copy.$typeName === 'kal_txn.ValidatorRegistration' && copy.register ? copy.generatedPublicKey : undefined);
-  const quotes = await Promise.all(quoteKeys.map(key => getBaseFee(transactionType, key, grpcConfig, additional)));
+  const quotes = await Promise.all(quoteKeys.map((key, index) => {
+    let feeOpts: BaseFeeRequestOptions | undefined;
+    if (copy.$typeName === 'kal_txn.CoinTXN') {
+      const slotAlgo = copy.auth?.signatureAlgorithm[index];
+      if (!key.witnesses.length && !key.governanceAuth && isSupportedKeyAlgorithm(slotAlgo)) {
+        feeOpts = { keyAlgorithm: slotAlgo };
+      }
+    } else {
+      const keyAlgorithm = !key.witnesses.length && isSupportedKeyAlgorithm(base.signatureAlgorithm)
+        ? base.signatureAlgorithm
+        : undefined;
+      const additionalSignerAlgorithm = base.feePayer && isSupportedKeyAlgorithm(base.feePayer.signatureAlgorithm)
+        ? base.feePayer.signatureAlgorithm
+        : (copy.$typeName === 'kal_txn.ValidatorRegistration' && copy.register && isSupportedKeyAlgorithm(copy.generatedSignatureAlgorithm)
+          ? copy.generatedSignatureAlgorithm
+          : undefined);
+      const updateOpts = copy.$typeName === 'kal_txn.UpdateWalletKeysTXN'
+        ? {
+          addKeyCount: copy.addKeys.length,
+          rotateKeyCount: copy.rotateKeys.length,
+          directBindingAlgorithms: [...copy.addKeys, ...copy.rotateKeys]
+            .map(binding => binding.key?.algorithm)
+            .filter((algo): algo is KeyAlgorithm => isSupportedKeyAlgorithm(algo))
+        }
+        : undefined;
+      if (keyAlgorithm !== undefined || additionalSignerAlgorithm !== undefined || updateOpts !== undefined) {
+        feeOpts = {
+          ...(keyAlgorithm !== undefined && { keyAlgorithm }),
+          ...(additionalSignerAlgorithm !== undefined && { additionalSignerAlgorithm }),
+          ...updateOpts
+        };
+      }
+    }
+    return getBaseFee(transactionType, key, grpcConfig, additional, feeOpts);
+  }));
   const schedule = quotes[0];
   if (!schedule) throw new Error('A fee quote requires a signing wallet');
   const newWalletFeeScaled = schedule.newWalletFee || '0';

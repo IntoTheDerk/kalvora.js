@@ -13,6 +13,9 @@
  */
 
 export * from './src/wallet-creation/falcon.js';
+export * from './src/wallet-creation/pqc.js';
+export * from './src/shared/crypto/pqc-algorithms.js';
+export * from './src/shared/crypto/wallet-merkle.js';
 
 export {
   WalletCreationError,

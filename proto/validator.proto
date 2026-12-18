@@ -52,6 +52,8 @@ service ValidatorService{
     rpc GossipV2(GossipV2Request) returns (GossipV2Receipt);
     rpc ValidatorAllowance(kal_txn.AllowanceTXN) returns (google.protobuf.Empty);
     rpc ValidatorProposalCancel(kal_txn.ProposalCancelTXN) returns (google.protobuf.Empty);
+    rpc ValidatorActivateWalletKey(kal_txn.ActivateWalletKeyTXN) returns (google.protobuf.Empty);
+    rpc ValidatorUpdateWalletKeys(kal_txn.UpdateWalletKeysTXN) returns (google.protobuf.Empty);
     
     // Checkpoint sync for new validators
     rpc GetCheckpointInfo(CheckpointInfoRequest) returns (CheckpointInfo);
@@ -216,6 +218,7 @@ message BlockAttestationResponse
     kal_txn.PublicKey public_key = 5;               //public key of validator in favour
     bytes signature = 6;                             //signature of this transaction
     bool confirmed = 7;                              //if the block has been confirmed
+    kal_txn.KeyAlgorithm signature_algorithm = 8;
 }
 message BlockAttestation{
     bytes block_hash = 1;                            //hash of block to support
@@ -225,6 +228,7 @@ message BlockAttestation{
     kal_txn.PublicKey public_key = 5;               //public key of validator in favour
     bytes signature = 6;                             //signature of this transaction
     bool confirmed = 7;                              //if the block has been confirmed
+    kal_txn.KeyAlgorithm signature_algorithm = 8;
 }
 
 //Key = Block Height
@@ -243,6 +247,7 @@ message ValidatorSupport{
     kal_txn.PublicKey public_key = 1;       //public key of validator in favour
     bytes signature = 2;                     //signature of block_hash
     google.protobuf.Timestamp timestamp = 3; //timestamp of support
+    kal_txn.KeyAlgorithm signature_algorithm = 4;
 }
 message NonceRequest{
     bytes wallet_address = 1;
@@ -260,11 +265,13 @@ message DataChunk{
 message ValidatorSyncRequest {
     kal_txn.PublicKey public_key = 1; 
     bytes signature = 2;
+    kal_txn.KeyAlgorithm signature_algorithm = 3;
 }
 message ValidatorSync{
     repeated kal_txn.Validator validators = 1;
     optional bytes signature = 2;
     kal_txn.PublicKey public_key = 3; 
+    kal_txn.KeyAlgorithm signature_algorithm = 4;
 }
 
 message BlockSync{
@@ -273,6 +280,7 @@ message BlockSync{
     optional bytes signature = 3;
     kal_txn.PublicKey public_key = 4; 
     bytes challenge = 5; // fresh 32-byte request challenge
+    kal_txn.KeyAlgorithm signature_algorithm = 6;
 }
 message BlockHeader{
 	optional uint64 version = 1;
@@ -284,7 +292,10 @@ message BlockHeader{
     bytes fee_address = 7;
     optional bytes signature = 8;
     optional bytes merkle_root = 9;
-    kal_txn.PublicKey public_key = 10; 
+    kal_txn.PublicKey public_key = 10;
+    optional bytes state_root = 11;
+    optional bytes parent_state_root = 12;
+    kal_txn.KeyAlgorithm signature_algorithm = 13;
 }
 message Block{
 	optional BlockHeader block_header = 1;
@@ -293,6 +304,7 @@ message Block{
     kal_txn.PublicKey public_key = 5; 
     repeated SlashedValidator slashed_validators = 6;
     repeated ValidatorAbsenceCertificate validator_expiry_certificates = 7;
+    kal_txn.KeyAlgorithm signature_algorithm = 8;
 }
 message SlashedValidator
 {
@@ -319,6 +331,7 @@ message BlockBatch{
     bytes requested_parent_hash = 7;
     uint64 committed_tip_height = 8;
     bytes committed_tip_hash = 9;
+    kal_txn.KeyAlgorithm signature_algorithm = 10;
 }
 
 message ConsensusJournal {
@@ -744,6 +757,7 @@ message TXNGossip{
     repeated TXN txns = 1;
     kal_txn.PublicKey public_key = 2;
     optional bytes signature = 3;
+    kal_txn.KeyAlgorithm signature_algorithm = 4;
 }
 message GossipV2Request {
     uint32 version = 1;
@@ -753,6 +767,7 @@ message GossipV2Request {
     kal_txn.PublicKey sender_public_key = 5;
     bytes batch_digest = 6;
     bytes signature = 7;
+    kal_txn.KeyAlgorithm signature_algorithm = 8;
 }
 message GossipV2Receipt {
     uint32 version = 1;
@@ -763,6 +778,7 @@ message GossipV2Receipt {
     kal_txn.PublicKey receiver_public_key = 6;
     repeated uint32 accepted_indices = 7;
     bytes signature = 8;
+    kal_txn.KeyAlgorithm signature_algorithm = 9;
 }
 
 // Checkpoint Sync Messages
@@ -771,12 +787,14 @@ message CheckpointRequest {
     kal_txn.PublicKey public_key = 2;           // Requesting validator's public key
     google.protobuf.Timestamp timestamp = 3;     // Request timestamp (prevents replay attacks)
     bytes signature = 4;                         // Signature of (version + timestamp)
+    kal_txn.KeyAlgorithm signature_algorithm = 5;
 }
 
 message CheckpointInfoRequest {
     kal_txn.PublicKey public_key = 1;
     google.protobuf.Timestamp timestamp = 2;     // Request timestamp (prevents replay attacks)
     bytes signature = 3;                         // Signature of timestamp
+    kal_txn.KeyAlgorithm signature_algorithm = 4;
 }
 
 message CheckpointInfo {
@@ -788,6 +806,7 @@ message CheckpointInfo {
     bytes file_hash = 6;                         // SHA3-256 hash of the checkpoint tar.gz file
     kal_txn.PublicKey public_key = 7;           // Original public key of the validator that created/signed this checkpoint
     bytes signature = 8;                         // Signature over this message (signature field excluded) by public_key
+    kal_txn.KeyAlgorithm signature_algorithm = 9;
 }
 
 message CheckpointChunk {
@@ -800,4 +819,7 @@ message CheckpointChunk {
 message KeyPair{
     bytes public_key = 1;
     bytes private_key = 2;
+    kal_txn.KeyAlgorithm algorithm = 3;
+    bytes leaf_salt = 4;
+    bytes merkle_root = 5;
 }

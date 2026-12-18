@@ -23,6 +23,10 @@ describe('native public API', () => {
   it('includes every backend runtime member and the package version', () => {
     for (const name of ['KalvoraClient', 'pinNetwork', 'KalvoraRpcError', 'isKalvoraRpcError', 'RpcCode',
       'PROPOSAL_TYPE', 'PROPOSAL_PHASE', 'PRE_GOVERNANCE_OUTCOME', 'ProposalType',
+      'KeyAlgorithm', 'WalletHash',
+      'buildWalletRegistration', 'buildActivateWalletKey', 'buildUpdateWalletKeys', 'createSignedDirectKeyBinding',
+      'signUpdateWalletKeys', 'sponsorTransaction', 'resolveSignerAlgorithm',
+      'assertRegisteredSubmission', 'allowsFeePayer', 'signedFeeTemplate', 'transactionContextFields',
       'buildTextGovernanceProposalTXN', 'sendGovernanceProposalTXN', 'buildVoteTXN',
       'applyProposalStageFee', 'serializeTransaction', 'generateAddressFromPublicKey',
       'isValidContractId', 'isCanonicalContractId', 'UniversalFeeCalculator', 'VERSION']) {

@@ -78,11 +78,7 @@ describe('registered transaction proofs', () => {
     const bytes = getTransactionSigningBytes(reg, context);
     for (const witness of reg.base.publicKey.witnesses) {
       const raw = Buffer.from(vectors.single_wallets[witness.slot]!.raw_public_key, 'hex');
-      if (vectors.single_wallets[witness.slot]!.variant === 'FALCON_512') {
-        expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(false);
-      } else {
-        expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(true);
-      }
+      expect(verifyFalconSignature(raw, bytes, witness.signature)).toBe(true);
     }
     expect(() => finalizeTransactionHash(reg, context)).toThrow('Invalid policy witness');
   });

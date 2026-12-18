@@ -61,4 +61,7 @@ export {
 } from './constants.js';
 
 export * from './falcon.js';
+export * from './pqc.js';
+export * from '../shared/crypto/pqc-algorithms.js';
+export * from '../shared/crypto/wallet-merkle.js';
 export default WalletFactory;

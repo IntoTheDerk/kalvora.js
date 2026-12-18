@@ -5,4 +5,4 @@
  */
 
 export { getBaseFee } from './service.js';
-export type { EnhancedBaseFeeResponse } from './service.js';
+export type { BaseFeeRequestOptions, EnhancedBaseFeeResponse } from './service.js';

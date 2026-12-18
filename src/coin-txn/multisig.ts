@@ -92,7 +92,13 @@ function witnessIdentity(memberAddresses: readonly string[], witness: Pick<Multi
   const walletAddress = memberAddresses[witness.slot];
   if (!Number.isInteger(witness.slot) || !walletAddress) throw new Error('Invalid policy witness slot');
   const rawPublicKey = decodeFalconPublicKey(witness.publicKey);
-  return { publicKey: witness.publicKey, rawPublicKey, walletAddress, walletHash: selectedWalletHash(rawPublicKey, walletAddress) };
+  return {
+    publicKey: witness.publicKey,
+    rawPublicKey,
+    walletAddress,
+    walletHash: selectedWalletHash(rawPublicKey, walletAddress),
+    variant: falconVariantFromKey(rawPublicKey)
+  };
 }
 
 function assertExpiryMember(policy: WalletPolicy, slot: number) {
@@ -167,8 +173,12 @@ export async function quoteMultisigTransfer(wallet: MultisigTransferWallet, reci
       !bytesEqual(toBinary(WalletPolicySchema, reviewed.policy), toBinary(WalletPolicySchema, record.identity.value))) throw new Error('The finalized policy must match the reviewed shared wallet');
   const keys = await Promise.all(reviewed.memberAddresses.map(async address => {
     const member = await query.getSigningWallet(address);
-    if (member?.identity.case !== 'falcon') throw new Error('Expected a finalized Falcon member');
-    const { variant, rawPublicKey } = member.identity.value;
+    const falconEntry = member?.keys.find(entry => entry.algorithm === 1 || entry.algorithm === 2);
+    const rawPublicKey = falconEntry?.rawPublicKey
+      ?? (member?.identity.case === 'falcon' ? member.identity.value.rawPublicKey : undefined);
+    const variant = falconEntry?.algorithm
+      ?? (member?.identity.case === 'falcon' ? member.identity.value.variant : undefined);
+    if (!rawPublicKey || !variant) throw new Error('Expected a finalized Falcon member');
     const walletHash = selectedWalletHash(rawPublicKey, address);
     if (variant !== falconVariantFromKey(rawPublicKey)) throw new Error('Unexpected registered Falcon variant');
     return { rawPublicKey, walletHash, variant };

@@ -13,6 +13,8 @@ service APIService{
     rpc Balance(BalanceRequest) returns (BalanceResponse);
     rpc Nonce(NonceRequest) returns (NonceResponse);
     rpc GetSigningWallet(SigningWalletRequest) returns (SigningWalletResponse);
+    rpc GetWalletByPublicKey(WalletByPublicKeyRequest) returns (WalletByPublicKeyResponse);
+    rpc GetRetiredAlgorithms(RetiredAlgorithmsRequest) returns (RetiredAlgorithmsResponse);
     rpc ContractFee(ContractFeeRequest) returns (ContractFeeResponse);
     rpc BaseFee(BaseFeeRequest) returns (BaseFeeResponse);
     rpc GetTokenFeeInfo(TokenFeeInfoRequest) returns (TokenFeeInfoResponse);
@@ -32,14 +34,32 @@ service APIService{
 
 message SigningWalletRequest {
     bytes wallet_address = 1;
+    bool encoded = 2;
 }
 message SigningWalletResponse {
-    // An absent identity means the address has no finalized signing registration.
+    // An absent identity/merkle_root/keys means the address has no finalized signing registration.
     oneof identity {
         kal_txn.FalconPublicKey falcon = 1;
         kal_txn.WalletPolicy policy = 2;
     }
     optional kal_txn.WalletHash policy_hash = 3;
+    bytes merkle_root = 4;
+    repeated kal_txn.PublicKeyEntry keys = 5;
+}
+message WalletByPublicKeyRequest {
+    kal_txn.KeyAlgorithm algorithm = 1;
+    bytes raw_public_key = 2;
+}
+message WalletByPublicKeyResponse {
+    bool found = 1;
+    bool active = 2;
+    bytes wallet_address = 3;
+}
+message RetiredAlgorithmsRequest {
+}
+message RetiredAlgorithmsResponse {
+    repeated kal_txn.KeyAlgorithm retired = 1;
+    string policy_contract_id = 2;
 }
 message GetAllAuthorizedFeesResponse{
     repeated AuthorizedFee authorized_fees = 1;
@@ -74,6 +94,7 @@ enum DATABASE_TYPE{
     EXPENSE_RATIO = 14;
     ATTESTATION = 15;
     CONFIRMED_BLOCKS = 16;
+    SIGNING_WALLETS = 17;
 }
 
 enum PROPOSAL_TYPE{
@@ -175,6 +196,7 @@ message BlockRequest{
     oneof payload{
     uint64 block_height = 1;
     string block_hash = 2;
+    bytes raw_block_hash = 4;
     }
     bool encoded = 3;
 }
@@ -202,6 +224,7 @@ message BalanceResponse{
     string balance = 1;
     string denomination = 2;
     string rate = 3;            //1000000000000000000 = $1.00 (1,000,000,000,000,000,000)
+    string contract_id = 4;
 }
 
 //CONTRACT
@@ -215,6 +238,7 @@ message ContractResponse
     google.protobuf.Timestamp timestamp = 2;
     kal_txn.PublicKey public_key = 3;
     bytes signature = 4;
+    kal_txn.KeyAlgorithm signature_algorithm = 5;
 }
 
 //CONTRACT FEE
@@ -235,6 +259,14 @@ message BaseFeeRequest{
     kal_txn.TRANSACTION_TYPE txn_type = 2;
     // The single registered sponsor, or the operational co-signer of a validator assignment.
     optional kal_txn.PublicKey additional_signer = 3;
+    // Number of signing witnesses for a multisig wallet policy (avoids sending dummy witness signatures).
+    optional uint32 witness_count = 4;
+    optional kal_txn.KeyAlgorithm key_algorithm = 5;
+    repeated kal_txn.KeyAlgorithm witness_algorithms = 6;
+    optional kal_txn.KeyAlgorithm additional_signer_algorithm = 7;
+    optional uint32 add_key_count = 8;
+    optional uint32 rotate_key_count = 9;
+    repeated kal_txn.KeyAlgorithm direct_binding_algorithms = 10;
 }
 message BaseFeeResponse{
     string key_fee = 1;     //1000000000000000000 = $1.00 (1,000,000,000,000,000,000)
@@ -288,12 +320,15 @@ message DenominationResponse{
 message DatabaseRequest{
     DATABASE_TYPE type = 1;
     string key = 2;
+    bytes raw_key = 3;
+    bool encoded = 4;
 }
 
 message DatabaseResponse{
     string value = 1;
     // Database is a raw diagnostic read; value is not certified history.
     bool diagnostic_unverified = 2;
+    bytes raw_value = 3;
 }
 
 message ActivityRequest{
@@ -322,6 +357,7 @@ message SmartContractEventsResponse{
     string txn_hash = 12; //in hex string
     kal_txn.PublicKey public_key = 13; // validator public key
     bytes signature = 14; // validator signature
+    kal_txn.KeyAlgorithm signature_algorithm = 15;
 
 }
 
@@ -341,6 +377,7 @@ message SmartContractEventsSearchResponse{
     bytes request_digest = 3;
     kal_txn.PublicKey public_key = 13; // validator public key
     bytes signature = 14; // validator signature
+    kal_txn.KeyAlgorithm signature_algorithm = 15;
 }
 message SmartContractEventManagementTemp{
     repeated string event_keys = 1;

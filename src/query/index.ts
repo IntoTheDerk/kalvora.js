@@ -13,6 +13,8 @@
 export {
   KalvoraQueryClient,
   createQueryClient,
+  getMultiPqcSigningWallet,
+  isMultiPqcWallet,
   CONFIRMATION_LEVEL,
   DATABASE_TYPE,
   PROPOSAL_TYPE,
@@ -20,16 +22,20 @@ export {
   PRE_GOVERNANCE_OUTCOME,
   type AuthorizedFeeToken,
   type BaseFeeInfo,
+  type BaseFeeRequestOptions,
   type BlockSelector,
   type ConfirmedTransaction,
   type ContractFeeInfo,
   type ContractInfo,
+  type MultiPqcSigningWallet,
   type ProposalLedgerView,
   type ProposalStatusView,
+  type RetiredAlgorithmsInfo,
   type SmartContractEvent,
   type TokenBalance,
   type TokenFeeInfo,
   type WaitForTransactionOptions,
+  type WalletByPublicKeyInfo,
   type WalletItem
 } from './api-client.js';
 

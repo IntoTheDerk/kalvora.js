@@ -31,12 +31,14 @@ import {
 import type {
   CoinTXN,
   InputTransfers,
+  KeyAlgorithm,
   OutputTransfers,
   TransferAuthentication,
   PublicKey
 } from '../../proto/generated/txn_pb.js';
 import { getNonces } from '../api/handler/nonce/service.js';
 import { decodeRecipientAddress, generateAddressFromPublicKey, sanitizeAndDecodeAddress } from '../shared/crypto/address-utils.js';
+import { isSupportedKeyAlgorithm, KEY_ALGORITHM, type SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import { UniversalFeeCalculator, type BaseFeeCalculationDetails, type FeeConfig, type FeeConfigHelper } from '../shared/fee-calculators/universal-fee-calculator.js';
 import { logger } from '../shared/monitoring/index.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
@@ -79,6 +81,8 @@ export interface CoinTXNBuildInput {
   allowanceAddress?: string;
   /** Manual nonce override (skips network fetch when provided) */
   nonce?: string | number | bigint;
+  /** Optional KeyAlgorithm (1..9) for registered Multi-PQC authorization slots */
+  signatureAlgorithm?: SupportedKeyAlgorithm;
 }
 
 export interface CoinTXNBuildOptions extends TransactionTimeOptions {
@@ -142,12 +146,14 @@ async function processUnsignedInputs(
   grpcConfig: GRPCConfig = {}
 ): Promise<{
   publicKeys: PublicKey[];
+  signatureAlgorithms: KeyAlgorithm[];
   inputTransfers: InputTransfers[];
   nonces: bigint[];
   allowanceAddresses: Uint8Array[] | null;
   allowanceNonces: bigint[] | null;
 }> {
   const publicKeys: PublicKey[] = [];
+  const signatureAlgorithms: KeyAlgorithm[] = [];
   const inputTransfers: InputTransfers[] = [];
   const addresses: string[] = [];
   const nonceDecimals = inputs.map(input => new Decimal(String(input.nonce ?? 0)));
@@ -213,8 +219,12 @@ async function processUnsignedInputs(
     if (!input) throw new Error(`Input at index ${i} is undefined`);
 
     if (input.publicKey) {
+      if (input.signatureAlgorithm !== undefined && !isSupportedKeyAlgorithm(input.signatureAlgorithm)) {
+        throw new Error(`Input ${i} has unsupported signatureAlgorithm: ${String(input.signatureAlgorithm)}`);
+      }
       const publicKeyObj = signerPublicKey(input.publicKey);
       publicKeys.push(publicKeyObj);
+      signatureAlgorithms.push(input.signatureAlgorithm ?? KEY_ALGORITHM.UNSPECIFIED);
     } else if (!input.publicKey && !isAllowance) {
       throw new Error(`Input ${i} is missing publicKey`);
     }
@@ -258,7 +268,7 @@ async function processUnsignedInputs(
     ? allowanceAddresses.map(addr => publicKeys[0]?.walletAddress ? decodeRecipientAddress(addr) : sanitizeAndDecodeAddress(addr))
     : null;
 
-  return { publicKeys, inputTransfers, nonces, allowanceAddresses: finalAllowanceAddresses, allowanceNonces };
+  return { publicKeys, signatureAlgorithms, inputTransfers, nonces, allowanceAddresses: finalAllowanceAddresses, allowanceNonces };
 }
 
 function processOutputs(
@@ -287,7 +297,8 @@ function createTransferAuth(
   signatures: Uint8Array[],
   nonces: bigint[],
   allowanceAddresses: Uint8Array[] | null = null,
-  allowanceNonces: bigint[] | null = null
+  allowanceNonces: bigint[] | null = null,
+  signatureAlgorithms: KeyAlgorithm[] = []
 ): TransferAuthentication {
   const authData: {
     publicKey?: PublicKey[];
@@ -295,12 +306,16 @@ function createTransferAuth(
     nonce?: bigint[];
     allowanceAddress?: Uint8Array[];
     allowanceNonce?: bigint[];
+    signatureAlgorithm?: KeyAlgorithm[];
   } = {};
   if (publicKeys && publicKeys.length > 0) authData.publicKey = publicKeys;
   if (nonces && nonces.length > 0) authData.nonce = nonces;
   if (signatures && signatures.length > 0) authData.signature = signatures;
   if (allowanceAddresses && allowanceAddresses.length > 0) authData.allowanceAddress = allowanceAddresses;
   if (allowanceNonces && allowanceNonces.length > 0) authData.allowanceNonce = allowanceNonces;
+  if (signatureAlgorithms.some(algo => algo !== KEY_ALGORITHM.UNSPECIFIED)) {
+    authData.signatureAlgorithm = signatureAlgorithms;
+  }
   return create(TransferAuthenticationSchema, authData);
 }
 
@@ -361,7 +376,7 @@ export async function buildCoinTXN(
 
   // Process inputs (without private keys)
   const inputsCopy = inputs.map(i => ({ ...i }));
-  const { publicKeys, inputTransfers, nonces, allowanceAddresses, allowanceNonces } = await processUnsignedInputs(
+  const { publicKeys, signatureAlgorithms, inputTransfers, nonces, allowanceAddresses, allowanceNonces } = await processUnsignedInputs(
     inputsCopy, normalizedContractId, tokenInfoMap, grpcConfig
   );
 
@@ -394,7 +409,7 @@ export async function buildCoinTXN(
   const initialCoinTxnData: Record<string, unknown> = {
     base: initialTxnBase,
     contractId: normalizedContractId,
-    auth: createTransferAuth(publicKeys, [], nonces, allowanceAddresses, allowanceNonces),
+    auth: createTransferAuth(publicKeys, [], nonces, allowanceAddresses, allowanceNonces, signatureAlgorithms),
     inputTransfers,
     outputTransfers
   };
@@ -446,7 +461,8 @@ export async function createCoinTXN(
     if (!signer) return input;
     const address = 'policy' in signer ? bs58.encode(derivePolicyAddress(signer.policy, signer.walletHash)) : signer.walletAddress;
     if (!address || input.allowanceAddress || (input.publicKey && input.publicKey !== address)) throw new Error('Coin input requires its selected signer address');
-    return { ...input, publicKey: address };
+    const algo = 'policy' in signer ? undefined : (signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined));
+    return { ...input, publicKey: address, ...(algo !== undefined && { signatureAlgorithm: algo }) };
   });
   const authorizers = inputs.filter(input => !input.allowanceAddress);
   if (!feeConfig.proofLayout?.coin && feeConfig.baseFeeParts === undefined && feeConfig.baseFee === undefined &&

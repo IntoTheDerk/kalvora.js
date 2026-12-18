@@ -8,8 +8,10 @@
 import type { BaseFeeResponse } from '../../../../proto/generated/kal_api_pb.js';
 import type { PublicKey } from '../../../../proto/generated/txn_pb.js';
 import { TRANSACTION_TYPE } from '../../../../proto/generated/txn_pb.js';
-import { createValidatorAPIClient } from '../../../grpc/api/validator-api-client.js';
+import { createValidatorAPIClient, type BaseFeeRequestOptions } from '../../../grpc/api/validator-api-client.js';
 import type { GRPCConfig } from '../../../types/index.js';
+
+export type { BaseFeeRequestOptions };
 
 /**
  * Enhanced Base Fee Response with human-readable computed fields
@@ -38,17 +40,20 @@ export interface EnhancedBaseFeeResponse extends BaseFeeResponse {
  * @param txnType - The transaction type (from TRANSACTION_TYPE enum)
  * @param publicKey - Optional public key (determines key type fee, hash fee, restricted multiplier)
  * @param options - gRPC configuration options
+ * @param additionalSigner - Optional sponsor or validator operational co-signer
+ * @param feeOptions - Optional Milestone 1 single-wallet algorithm/binding fee options
  * @returns Promise<EnhancedBaseFeeResponse> - Base fee information
  */
 export async function getBaseFee(
   txnType: TRANSACTION_TYPE,
   publicKey?: PublicKey,
   options: GRPCConfig = {},
-  additionalSigner?: PublicKey
+  additionalSigner?: PublicKey,
+  feeOptions?: BaseFeeRequestOptions
 ): Promise<EnhancedBaseFeeResponse> {
   try {
     const client = createValidatorAPIClient(options);
-    const response: BaseFeeResponse = await client.getBaseFee(publicKey, txnType, additionalSigner);
+    const response: BaseFeeResponse = await client.getBaseFee(publicKey, txnType, additionalSigner, feeOptions);
 
     return enhanceBaseFeeResponse(response);
   } catch (error) {

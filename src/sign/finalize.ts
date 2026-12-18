@@ -3,7 +3,7 @@
  *
  * All signing workflows for Kalvora transactions in one place.
  *
- * ## Standard Transactions (Vote, Contract, SmartContract)
+ * ## Standard Transactions (Vote, Contract, SmartContract, Registration, Key Lifecycle)
  * - `signAndFinalize(txn, signer)` — sign with any KalvoraSigner
  * - `signWithKey(txn, privateKey, publicKeyId)` — sign with a private key
  *
@@ -17,15 +17,43 @@
 import { clone, create, isMessage, toBinary, type Message } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
-import { CoinTXNSchema, FeePayerSchema, WalletRegistrationSchema, WalletWitnessSchema, type BaseTXN, type CoinTXN, type PublicKey, type WalletHash, type WalletPolicy, type WalletRegistration } from '../../proto/generated/txn_pb.js';
+import {
+  ActivateWalletKeyTXNSchema,
+  CoinTXNSchema,
+  FeePayerSchema,
+  UpdateWalletKeysTXNSchema,
+  WalletRegistrationSchema,
+  WalletWitnessSchema,
+  type BaseTXN,
+  type CoinTXN,
+  type KeyAlgorithm,
+  type PublicKey,
+  type UpdateWalletKeysTXN,
+  type WalletHash,
+  type WalletPolicy
+} from '../../proto/generated/txn_pb.js';
 import { getSchemaForTypeName } from '../adapter/serialization.js';
 import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
-import { decodeWalletAddress, deriveFalconAddress, falconSignatureSize, falconVariantFromKey } from '../shared/crypto/falcon-address.js';
-import { signTransactionData, createTransactionHash } from '../shared/crypto/signature-utils.js';
+import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import {
+  isCanonicalPqcPublicKey,
+  isCanonicalPqcSignature,
+  isSupportedKeyAlgorithm,
+  KEY_ALGORITHM,
+  pqcAlgorithmName,
+  type SupportedKeyAlgorithm,
+  verifyPqcSignature
+} from '../shared/crypto/pqc-algorithms.js';
+import { createTransactionHash, signTransactionData } from '../shared/crypto/signature-utils.js';
+import {
+  deriveMerkleWalletAddress,
+  verifyDirectKeyBinding,
+  verifyWalletMerkleProof
+} from '../shared/crypto/wallet-merkle.js';
 import { assertTransactionTimeBounds } from '../shared/tx/expiry.js';
 import { bytesEqual } from '../shared/utils/byte-utils.js';
-import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 import { derivePolicyAddress, policyAllowsExpiry, policyAuthorization } from '../wallet-registration/policy.js';
+import { createSignedDirectKeyBinding, type DirectKeyBindingCredential } from '../wallet-registration/update-keys.js';
 
 import { assertTransactionContext, type TransactionContext } from './context.js';
 import { allowsFeePayer, assertAuthenticationBudget } from './resources.js';
@@ -39,6 +67,17 @@ export interface PolicySigner {
 }
 
 export type TransactionSigner = KalvoraSigner | PolicySigner;
+
+export function resolveSignerAlgorithm(signer: KalvoraSigner): SupportedKeyAlgorithm {
+  const candidate = signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined);
+  if (!isSupportedKeyAlgorithm(candidate)) {
+    throw new Error(`Unsupported or missing signer KeyAlgorithm: ${String(candidate)}`);
+  }
+  if (signer.algorithm !== undefined && signer.variant !== undefined && signer.algorithm !== signer.variant) {
+    throw new Error('Signer KeyAlgorithm does not match its FalconVariant');
+  }
+  return candidate;
+}
 
 function qualifyingSigner(signer: TransactionSigner | null): boolean {
   return !!signer && 'policy' in signer && policyAuthorization(signer.policy, signer.members.map(m => m.slot)) === 'multisig';
@@ -58,19 +97,52 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
   if (signer.chainId && (signer.chainId.length !== chainId.length || signer.chainId.some((v, i) => v !== chainId[i]))) {
     throw new Error('Signer chainId does not match the transaction');
   }
+  const algorithm = resolveSignerAlgorithm(signer);
   const raw = signer.rawPublicKey?.slice() ?? (signer.publicKey.length >= 2400 ? decodeFalconPublicKey(signer.publicKey) : undefined);
-  if (requireKey && !raw) throw new Error('A Falcon public key is required to verify this proof');
-  const variant = raw ? falconVariantFromKey(raw) : signer.variant;
-  if (signer.variant !== undefined && signer.variant !== variant) throw new Error('Signer variant does not match its Falcon key');
+  if (requireKey && !raw) throw new Error('A PQC public key is required to verify this proof');
   if (raw) {
-    const hash = signer.walletHash ?? selectedWalletHash(raw, signer.walletAddress);
-    if (bs58.encode(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
+    if (!isCanonicalPqcPublicKey(algorithm, raw)) {
+      throw new Error(`Signer public key does not match ${pqcAlgorithmName(algorithm)}`);
+    }
+    if ('merkleRoot' in signer && signer.merkleRoot instanceof Uint8Array) {
+      const pqc = signer as KalvoraSigner & {
+        merkleRoot: Uint8Array;
+        leafSalt?: Uint8Array;
+        leafIndex?: number;
+        merkleProof?: readonly Uint8Array[];
+      };
+      if (pqc.leafSalt instanceof Uint8Array && Number.isInteger(pqc.leafIndex) && Array.isArray(pqc.merkleProof)) {
+        if (!verifyWalletMerkleProof({
+          algorithm,
+          rawPublicKey: raw,
+          leafSalt: pqc.leafSalt,
+          leafIndex: pqc.leafIndex as number,
+          merkleProof: pqc.merkleProof,
+          expectedRoot: pqc.merkleRoot
+        })) {
+          throw new Error('Signer Merkle proof does not match its merkleRoot');
+        }
+      }
+      const hash = signer.walletHash ?? WALLET_HASH.BLAKE3_256;
+      if (bs58.encode(deriveMerkleWalletAddress(pqc.merkleRoot, hash)) !== signer.walletAddress) {
+        throw new Error('Signer key does not match its wallet address');
+      }
+    } else if (signer.algorithm === undefined && (algorithm === KEY_ALGORITHM.FN_DSA_512 || algorithm === KEY_ALGORITHM.FN_DSA_1024)) {
+      const hash = signer.walletHash ?? selectedWalletHash(raw, signer.walletAddress);
+      if (bs58.encode(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
+    }
   }
   const signature = (await signer.sign(bytes.slice())).slice();
-  if (variant === undefined ? signature.length !== 1280 : signature.length !== falconSignatureSize(variant)) {
-    throw new Error('Expected the padded Falcon-1024 signature');
+  if (!isCanonicalPqcSignature(algorithm, signature)) {
+    throw new Error(algorithm === KEY_ALGORITHM.FN_DSA_1024
+      ? 'Expected the padded Falcon-1024 signature'
+      : `Expected canonical ${pqcAlgorithmName(algorithm)} signature`);
   }
-  if (raw && !verifyFalconSignature(raw, bytes, signature)) throw new Error('Signer returned an invalid Falcon signature');
+  if (raw && !verifyPqcSignature(algorithm, raw, bytes, signature)) {
+    throw new Error(algorithm === KEY_ALGORITHM.FN_DSA_512 || algorithm === KEY_ALGORITHM.FN_DSA_1024
+      ? 'Signer returned an invalid Falcon signature'
+      : `Signer returned an invalid ${pqcAlgorithmName(algorithm)} signature`);
+  }
   return signature;
 }
 
@@ -89,13 +161,19 @@ async function signRegistered(key: PublicKey, signer: TransactionSigner, bytes: 
   const witnesses = await Promise.all(members.map(async ({ slot, signer: memberSigner }) => {
     const member = policy.members[slot];
     if (!member) throw new Error('Unknown policy member slot');
-    if (requireKey) {
+    let normalizedSigner = memberSigner;
+    if (requireKey || (memberSigner.algorithm === undefined && memberSigner.variant === undefined)) {
       const raw = memberSigner.rawPublicKey ?? decodeFalconPublicKey(memberSigner.publicKey);
-      const encoded = bs58.encode(raw);
-      if (seen.has(encoded)) throw new Error('Policy members must control distinct Falcon keys');
-      seen.add(encoded);
+      if (requireKey) {
+        const encoded = bs58.encode(raw);
+        if (seen.has(encoded)) throw new Error('Policy members must control distinct Falcon keys');
+        seen.add(encoded);
+      }
+      if (memberSigner.algorithm === undefined && memberSigner.variant === undefined) {
+        normalizedSigner = { ...memberSigner, variant: falconVariantFromKey(raw) };
+      }
     }
-    return create(WalletWitnessSchema, { slot, signature: await singleProof(memberSigner, member.walletAddress, bytes, chainId, requireKey) });
+    return create(WalletWitnessSchema, { slot, signature: await singleProof(normalizedSigner, member.walletAddress, bytes, chainId, requireKey) });
   }));
   return { signature: undefined, witnesses, multisig: authorization === 'multisig' };
 }
@@ -117,6 +195,8 @@ function checkExpiryEnvelope(txn: { $typeName?: string; base?: BaseTXN }, contex
   if (!txn.base?.expiresAt) return;
   assertTransactionTimeBounds(txn.base, context);
   if (txn.$typeName === 'kal_txn.ValidatorRegistration' ||
+      txn.$typeName === 'kal_txn.ActivateWalletKeyTXN' ||
+      txn.$typeName === 'kal_txn.UpdateWalletKeysTXN' ||
       (!txn.base.publicKey?.walletAddress && txn.$typeName !== 'kal_txn.CoinTXN')) {
     throw new Error('Explicit expiry requires a qualifying multisig owner or Coin input');
   }
@@ -129,13 +209,18 @@ export async function countersignTransaction<T extends Message & { base?: BaseTX
   if (!sponsor.walletAddress || !txn.base?.publicKey?.walletAddress) throw new Error('Sponsorship requires registered wallet identities');
   if (bs58.encode(txn.base.publicKey.walletAddress) === sponsor.walletAddress) throw new Error('Sponsor must differ from the owner');
   if (nonce <= 0n || nonce > 0xffffffffffffffffn) throw new Error('Sponsor nonce must be a positive uint64');
+  const sponsorAlgorithm = resolveSignerAlgorithm(sponsor);
   const selected = signingContext(sponsor, context);
   const schema = getSchemaForTypeName(txn.$typeName);
   if (!schema) throw new Error('Unsupported sponsored transaction');
   const original = toBinary(schema, txn);
   const copy = clone(schema, txn) as T;
   const address = decodeWalletAddress(sponsor.walletAddress);
-  const feePayer = create(FeePayerSchema, { publicKey: { walletAddress: address }, nonce });
+  const feePayer = create(FeePayerSchema, {
+    publicKey: { walletAddress: address },
+    nonce,
+    signatureAlgorithm: sponsorAlgorithm
+  });
   if (!copy.base) throw new Error('Missing sponsor base envelope');
   copy.base.feePayer = feePayer;
   const bytes = getSponsorSigningBytes(copy, selected);
@@ -148,14 +233,12 @@ export async function countersignTransaction<T extends Message & { base?: BaseTX
   return txn;
 }
 
+export { countersignTransaction as sponsorTransaction };
+
 // ============================================================================
 // INTERNAL HELPER — Generic toBinary using schema registry
 // ============================================================================
 
-/**
- * Serialize any protobuf message to binary using its $typeName to look up the schema.
- * Falls back to the v1 .toBinary() instance method if the schema is not found.
- */
 function messageToBytes(msg: unknown): Uint8Array {
   const typedMsg = msg as { $typeName?: string; toBinary?: () => Uint8Array };
   if (typedMsg.$typeName) {
@@ -165,7 +248,6 @@ function messageToBytes(msg: unknown): Uint8Array {
       return toBinary(schema as any, msg as any);
     }
   }
-  // Fallback: try v1 instance method
   if (typeof typedMsg.toBinary === 'function') {
     return typedMsg.toBinary();
   }
@@ -176,14 +258,6 @@ function messageToBytes(msg: unknown): Uint8Array {
 // INTERNAL HELPER — Base envelope preparation
 // ============================================================================
 
-/**
- * Return the transaction's `BaseTXN`, cleared of any previous signature and
- * hash so the bytes being signed never include stale signing material
- * (e.g. when a transaction is re-signed after editing).
- *
- * @throws Error if the transaction has no `base` (signing would otherwise be
- *   silently discarded).
- */
 function prepareBaseForSigning(txn: { $typeName?: string; base?: BaseTXN }, context?: TransactionContext): BaseTXN {
   if (!txn.base) {
     throw new Error('Cannot sign transaction: it has no base (BaseTXN) envelope');
@@ -223,7 +297,7 @@ export function getTransactionSigningBytes<T extends Message & { base?: BaseTXN 
   return messageToBytes(copy);
 }
 
-/** Sponsor approval covers the user signature plus the sponsor key and nonce. */
+/** Sponsor approval covers the user signature plus the sponsor key, nonce, and algorithm. */
 export function getSponsorSigningBytes<T extends Message & { base?: BaseTXN }>(txn: T, context?: TransactionContext): Uint8Array {
   assertTransactionContext(txn, context);
   checkExpiryEnvelope(txn, context);
@@ -247,6 +321,9 @@ export function getSponsorSigningBytes<T extends Message & { base?: BaseTXN }>(t
     if (!key?.walletAddress || key.single.length || key.multi || key.governanceAuth || key.smartContractAuth || key.parentContract !== undefined ||
         bs58.encode(key.walletAddress) === bs58.encode(txn.base.publicKey.walletAddress)) {
       throw new Error('Sponsor must use a distinct registered single-key wallet address');
+    }
+    if (payer && payer.signatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED && !isSupportedKeyAlgorithm(payer.signatureAlgorithm)) {
+      throw new Error('Sponsor signatureAlgorithm must be a supported KeyAlgorithm');
     }
   }
   if (!(payer?.publicKey?.walletAddress?.length || payer?.publicKey?.single.length) || !hasUserSignature || payer.nonce <= 0n || payer.publicKey.witnesses.length) {
@@ -282,18 +359,6 @@ export function finalizeTransactionHash<T extends Message & { base?: BaseTXN }>(
 // STANDARD TRANSACTIONS — External Signer
 // ============================================================================
 
-/**
- * Sign and finalize a standard transaction with a `KalvoraSigner`.
- *
- * Works with GovernanceVote, SmartContractExecuteTXN, InstrumentContract,
- * ContractUpdateTXN, and any transaction that uses `BaseTXN`.
- *
- * @example
- * ```typescript
- * const signer = new KeyPairSigner(publicKey, privateKey);
- * const signed = await signAndFinalize(vote, signer);
- * ```
- */
 export async function signAndFinalize<T extends { base?: BaseTXN }>(
   txn: T,
   signer: TransactionSigner,
@@ -306,25 +371,71 @@ export async function signAndFinalize<T extends { base?: BaseTXN }>(
     const schema = getSchemaForTypeName(message.$typeName);
     if (!schema) throw new Error('Unsupported transaction type');
     const copy = clone(schema, message) as T & Message;
-    const bytes = getTransactionSigningBytes(message, selected);
     const original = toBinary(schema, message);
     const base = prepareBaseForSigning(copy, selected);
     if (!base.publicKey) throw new Error('Missing signer identity');
     if (base.expiresAt && !qualifyingSigner(signer)) throw new Error('Explicit expiry requires a qualifying multisig owner');
+
+    if (!('policy' in signer)) {
+      const algorithm = resolveSignerAlgorithm(signer);
+      base.signatureAlgorithm = algorithm;
+
+      if (isMessage(copy, WalletRegistrationSchema)) {
+        const identity = copy.identity;
+        if (identity.case !== 'multiPqc') throw new Error('Invalid single-key registration identity');
+        const reg = identity.value;
+        if (!reg.initialKey || reg.initialKey.algorithm !== algorithm ||
+            !verifyWalletMerkleProof({
+              algorithm: reg.initialKey.algorithm,
+              rawPublicKey: reg.initialKey.rawPublicKey,
+              leafSalt: reg.leafSalt,
+              leafIndex: reg.leafIndex,
+              merkleProof: reg.merkleProof,
+              expectedRoot: reg.merkleRoot
+            }) ||
+            !bytesEqual(deriveMerkleWalletAddress(reg.merkleRoot, copy.walletHash), base.publicKey.walletAddress ?? new Uint8Array()) ||
+            (signer.rawPublicKey && !bytesEqual(signer.rawPublicKey, reg.initialKey.rawPublicKey))) {
+          throw new Error('Invalid single-key registration proof');
+        }
+      } else if (isMessage(copy, ActivateWalletKeyTXNSchema)) {
+        if (!copy.key || copy.key.algorithm !== algorithm ||
+            !isCanonicalPqcPublicKey(algorithm, copy.key.rawPublicKey) ||
+            (signer.rawPublicKey && !bytesEqual(signer.rawPublicKey, copy.key.rawPublicKey))) {
+          throw new Error('ActivateWalletKeyTXN key does not match signer');
+        }
+      } else if (isMessage(copy, UpdateWalletKeysTXNSchema)) {
+        const walletAddress = base.publicKey.walletAddress ?? new Uint8Array();
+        for (const binding of [...copy.addKeys, ...copy.rotateKeys]) {
+          if (!binding.key || !isSupportedKeyAlgorithm(binding.key.algorithm) ||
+              !binding.ownershipSignature.length ||
+              !verifyDirectKeyBinding({
+                chainId: base.chainId,
+                walletAddress,
+                baseNonce: base.nonce,
+                algorithm: binding.key.algorithm,
+                rawPublicKey: binding.key.rawPublicKey,
+                bindingNonce: binding.bindingNonce
+              }, binding.ownershipSignature)) {
+            throw new Error('UpdateWalletKeysTXN requires valid DirectKeyBinding ownershipSignature before base signature');
+          }
+        }
+      }
+    } else {
+      base.signatureAlgorithm = KEY_ALGORITHM.UNSPECIFIED;
+      if (isMessage(copy, WalletRegistrationSchema)) {
+        const identity = copy.identity;
+        if (identity.case !== 'policy' ||
+            !bytesEqual(derivePolicyAddress(identity.value, copy.walletHash), base.publicKey.walletAddress ?? new Uint8Array())) {
+          throw new Error('Invalid policy registration proof');
+        }
+      }
+    }
+
+    const bytes = getTransactionSigningBytes(copy, selected);
     const proof = await signRegistered(base.publicKey, signer, bytes, base.chainId, !!base.expiresAt);
     if (base.expiresAt && !proof.multisig) throw new Error('Explicit expiry requires a qualifying multisig owner');
-    if (message.$typeName === 'kal_txn.WalletRegistration') {
-      const registration = copy as unknown as WalletRegistration;
-      const identity = registration.identity;
-      if (identity.case === 'falcon') {
-        const { rawPublicKey, variant } = identity.value;
-        if (variant !== falconVariantFromKey(rawPublicKey) || !proof.signature ||
-            bs58.encode(deriveFalconAddress(rawPublicKey, registration.walletHash)) !== bs58.encode(base.publicKey.walletAddress ?? new Uint8Array()) ||
-            !verifyFalconSignature(rawPublicKey, bytes, proof.signature)) throw new Error('Invalid single-key registration proof');
-      } else if (identity.case !== 'policy' || !proof.witnesses.length ||
-          bs58.encode(derivePolicyAddress(identity.value, registration.walletHash)) !== bs58.encode(base.publicKey.walletAddress ?? new Uint8Array())) {
-        throw new Error('Invalid policy registration proof');
-      }
+    if (isMessage(copy, WalletRegistrationSchema) && copy.identity.case === 'policy' && !proof.witnesses.length) {
+      throw new Error('Invalid policy registration proof');
     }
     if (proof.signature) base.signature = proof.signature;
     base.publicKey.witnesses = proof.witnesses;
@@ -346,22 +457,80 @@ export async function signAndFinalize<T extends { base?: BaseTXN }>(
   return txn;
 }
 
+/**
+ * Sign `UpdateWalletKeysTXN`: attaches `DirectKeyBinding.ownershipSignature` values
+ * over `KAL_KEY_BIND_V1` BEFORE computing `base.signature` and `base.hash`.
+ */
+export async function signUpdateWalletKeys(
+  txn: UpdateWalletKeysTXN,
+  ownerSigner: KalvoraSigner,
+  bindingCredentials?: {
+    readonly addKeys?: readonly DirectKeyBindingCredential[];
+    readonly rotateKeys?: readonly DirectKeyBindingCredential[];
+  },
+  context?: TransactionContext
+): Promise<UpdateWalletKeysTXN> {
+  const copy = clone(UpdateWalletKeysTXNSchema, txn);
+  const base = copy.base;
+  if (!base?.publicKey?.walletAddress) {
+    throw new Error('UpdateWalletKeysTXN requires a registered wallet address');
+  }
+  const selected = signingContext(ownerSigner, context);
+  assertTransactionContext(copy, selected);
+
+  if (bindingCredentials?.addKeys) {
+    if (bindingCredentials.addKeys.length !== copy.addKeys.length) {
+      throw new Error('Supply one binding credential per addKeys entry');
+    }
+    for (let i = 0; i < copy.addKeys.length; i++) {
+      const binding = copy.addKeys[i];
+      const cred = bindingCredentials.addKeys[i];
+      if (!binding?.key || !cred || !isSupportedKeyAlgorithm(binding.key.algorithm)) {
+        throw new Error(`Invalid addKeys[${i}] binding or credential`);
+      }
+      const signed = await createSignedDirectKeyBinding({
+        chainId: base.chainId,
+        walletAddress: base.publicKey.walletAddress,
+        baseNonce: base.nonce,
+        algorithm: binding.key.algorithm,
+        rawPublicKey: binding.key.rawPublicKey,
+        bindingNonce: binding.bindingNonce
+      }, cred);
+      binding.ownershipSignature = signed.ownershipSignature;
+    }
+  }
+
+  if (bindingCredentials?.rotateKeys) {
+    if (bindingCredentials.rotateKeys.length !== copy.rotateKeys.length) {
+      throw new Error('Supply one binding credential per rotateKeys entry');
+    }
+    for (let i = 0; i < copy.rotateKeys.length; i++) {
+      const binding = copy.rotateKeys[i];
+      const cred = bindingCredentials.rotateKeys[i];
+      if (!binding?.key || !cred || !isSupportedKeyAlgorithm(binding.key.algorithm)) {
+        throw new Error(`Invalid rotateKeys[${i}] binding or credential`);
+      }
+      const signed = await createSignedDirectKeyBinding({
+        chainId: base.chainId,
+        walletAddress: base.publicKey.walletAddress,
+        baseNonce: base.nonce,
+        algorithm: binding.key.algorithm,
+        rawPublicKey: binding.key.rawPublicKey,
+        bindingNonce: binding.bindingNonce
+      }, cred);
+      binding.ownershipSignature = signed.ownershipSignature;
+    }
+  }
+
+  await signAndFinalize(copy, ownerSigner, selected);
+  Object.assign(txn, copy);
+  return txn;
+}
+
 // ============================================================================
 // STANDARD TRANSACTIONS — Private Key
 // ============================================================================
 
-/**
- * Sign and hash a standard transaction with a private key.
- *
- * Combines signing + hashing in a single call. This is the convenience
- * method used by `createVoteTXN()`, `createContractTXN()`, etc.
- *
- * @example
- * ```typescript
- * const txn = await buildVoteTXN(contractId, proposalId, publicKey);
- * signWithKey(txn, privateKey, publicKeyId);
- * ```
- */
 export function signWithKey<T extends { base?: BaseTXN }>(
   txn: T,
   privateKey: string,
@@ -369,16 +538,14 @@ export function signWithKey<T extends { base?: BaseTXN }>(
   context?: TransactionContext
 ): T {
   if (txn.base?.expiresAt) throw new Error('Explicit expiry requires a qualifying multisig owner');
-  if (txn.base?.publicKey?.walletAddress) throw new Error('Use signAndFinalize with a registered Falcon signer');
+  if (txn.base?.publicKey?.walletAddress) throw new Error('Use signAndFinalize with a registered PQC signer');
   if ((txn as { $typeName?: string }).$typeName === 'kal_txn.CoinTXN') throw new Error('Use signCoinTXNWithKeys for CoinTXN authorization signatures');
-  // Sign
   const baseData = prepareBaseForSigning(txn, context);
   if (baseData.publicKey?.multi) throw new Error('Use getTransactionSigningBytes to collect base multisig signatures');
   const bytes = messageToBytes(txn);
   const signature = signTransactionData(bytes, privateKey, publicKeyId);
   baseData.signature = signature;
 
-  // Hash
   const signedBytes = messageToBytes(txn);
   baseData.hash = createTransactionHash(signedBytes);
 
@@ -389,18 +556,6 @@ export function signWithKey<T extends { base?: BaseTXN }>(
 // COIN TXN — External Signer (multi-input)
 // ============================================================================
 
-/**
- * Sign a CoinTXN with one or more `KalvoraSigner` instances.
- *
- * Each signer produces a signature. After all signatures are collected,
- * the transaction hash is computed.
- *
- * @example
- * ```typescript
- * const signer = new KeyPairSigner(publicKey, privateKey);
- * const signed = await signCoinTXN(unsigned, [signer]);
- * ```
- */
 export async function signCoinTXN(
   txn: CoinTXN,
   signers: readonly (TransactionSigner | null)[],
@@ -416,7 +571,6 @@ export async function signCoinTXN(
   const first = signers.find(signer => signer !== null);
   if (!first) throw new Error('At least one wallet signer is required');
   const selected = signingContext(first, context);
-  const txnBytes = getTransactionSigningBytes(txn, selected);
   if (txn.auth?.publicKey.some(key => key.walletAddress)) {
     if (txn.base.feePayer) throw new Error('Coin sponsorship uses a zero-amount authorization input');
     if (signers.length !== txn.auth.publicKey.length) throw new Error('Coin requires one signer per authorization slot');
@@ -429,6 +583,26 @@ export async function signCoinTXN(
     if (copy.base?.expiresAt && !signers.some((signer, i) => auth.publicKey[i]?.walletAddress && qualifyingSigner(signer))) {
       throw new Error('Explicit expiry requires a qualifying multisig Coin input');
     }
+
+    const signatureAlgorithms: KeyAlgorithm[] = auth.publicKey.map((key, i) => {
+      const signer = signers[i];
+      if (authority && key.governanceAuth !== undefined && signer === null) {
+        return KEY_ALGORITHM.UNSPECIFIED;
+      }
+      if (!signer) throw new Error(`Missing signer at index ${i}`);
+      if ('policy' in signer) return KEY_ALGORITHM.UNSPECIFIED;
+      const algo = resolveSignerAlgorithm(signer);
+      const existing = auth.signatureAlgorithm[i];
+      if (existing !== undefined && existing !== KEY_ALGORITHM.UNSPECIFIED && existing !== algo) {
+        throw new Error(`Coin authorization slot ${i} signatureAlgorithm does not match signer`);
+      }
+      return algo;
+    });
+    if (signatureAlgorithms.some(algo => algo !== KEY_ALGORITHM.UNSPECIFIED)) {
+      auth.signatureAlgorithm = signatureAlgorithms;
+    }
+
+    const txnBytes = getTransactionSigningBytes(copy, selected);
     const proofs = await Promise.all(auth.publicKey.map((key, i) => {
       const signer = signers[i];
       if (authority && key.governanceAuth !== undefined && signer === null) {
@@ -445,6 +619,7 @@ export async function signCoinTXN(
     Object.assign(txn, copy);
     return txn;
   }
+  const txnBytes = getTransactionSigningBytes(txn, selected);
   if (txn.base.expiresAt) throw new Error('Explicit expiry requires a qualifying multisig Coin input');
   prepareBaseForSigning(txn, context);
   if (!txn.auth) throw new Error('CoinTXN requires authorization slots before signing');
@@ -467,7 +642,6 @@ export async function signCoinTXN(
     }
   }
 
-  // Hash after all signatures
   const signedBytes = messageToBytes(txn);
   txn.base.hash = createTransactionHash(signedBytes);
 
@@ -478,34 +652,18 @@ export async function signCoinTXN(
 // COIN TXN — Private Keys (multi-input)
 // ============================================================================
 
-/** Key pair for CoinTXN signing (one per input) */
 export interface CoinTXNKeyPair {
   publicKey: string;
   privateKey: string;
 }
 
-/**
- * Sign a CoinTXN with private key pairs (one per input).
- *
- * This is the convenience method used by `createCoinTXN()`.
- * Each key pair signs the serialized transaction bytes, and
- * the hash is computed after all signatures are collected.
- *
- * @example
- * ```typescript
- * const txn = await buildCoinTXN(inputs, outputs, 'KALXvxhUMJERCse4e6b2jeXFkcqqpiUByQQckvPZm4szmF3Ao');
- * signCoinTXNWithKeys(txn, [
- *   { publicKey: 'A_abc...', privateKey: '5Jd8...' }
- * ]);
- * ```
- */
 export function signCoinTXNWithKeys(
   txn: CoinTXN,
   keys: CoinTXNKeyPair[],
   context?: TransactionContext
 ): CoinTXN {
   if (txn.base?.expiresAt) throw new Error('Explicit expiry requires a qualifying multisig Coin input');
-  if (txn.auth?.publicKey.some(key => key.walletAddress)) throw new Error('Use signCoinTXN with registered Falcon signers');
+  if (txn.auth?.publicKey.some(key => key.walletAddress)) throw new Error('Use signCoinTXN with registered PQC signers');
   if (!keys || keys.length === 0) {
     throw new Error('At least one key pair is required');
   }
@@ -537,7 +695,6 @@ export function signCoinTXNWithKeys(
     }
   }
 
-  // Hash after all signatures
   const signedBytes = messageToBytes(txn);
   txn.base.hash = createTransactionHash(signedBytes);
 

@@ -5,13 +5,14 @@
 import { protoInt64, create } from '@bufbuild/protobuf';
 
 import { BaseTXNSchema, PublicKeySchema } from '../../../proto/generated/txn_pb.js';
-import type { BaseTXN } from '../../../proto/generated/txn_pb.js';
+import type { BaseTXN, KeyAlgorithm } from '../../../proto/generated/txn_pb.js';
 import { getNonce as fetchNonce } from '../../api/handler/nonce/service.js';
 import { generateAddressFromPublicKey, getPublicKeyBytes } from '../../shared/crypto/address-utils.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { transactionContextFields, type TransactionContext } from '../../sign/context.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { decodeWalletAddress } from '../crypto/falcon-address.js';
+import { isSupportedKeyAlgorithm, KEY_ALGORITHM } from '../crypto/pqc-algorithms.js';
 
 import { buildTransactionTimes, type TransactionTimeOptions } from './expiry.js';
 
@@ -34,15 +35,23 @@ export function buildStandardBaseTXN(
     feeAmountParts?: string;
     nonce: bigint;
     memo?: string;
+    signatureAlgorithm?: KeyAlgorithm;
     context?: TransactionContext;
   },
   transactionTypeName: string
 ): BaseTXN {
-  const { publicKeyId, nonce, memo } = params;
+  const { publicKeyId, nonce, memo, signatureAlgorithm } = params;
   const finalFeeId = params.feeId || KALVORA_NATIVE_TOKEN;
   const finalFeeAmount = params.feeAmountParts || '1';
   if (!finalFeeAmount || finalFeeAmount === '0') {
     throw new Error('Base fee must be provided and cannot be 0');
+  }
+  if (
+    signatureAlgorithm !== undefined &&
+    signatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED &&
+    !isSupportedKeyAlgorithm(signatureAlgorithm)
+  ) {
+    throw new Error(`Unsupported signatureAlgorithm: ${String(signatureAlgorithm)}`);
   }
 
   const publicKey = signerPublicKey(publicKeyId);
@@ -57,6 +66,9 @@ export function buildStandardBaseTXN(
     feeId: finalFeeId,
     nonce
   };
+  if (signatureAlgorithm !== undefined && signatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED) {
+    base.signatureAlgorithm = signatureAlgorithm;
+  }
   if (memo && memo.trim() !== '') base.memo = memo;
 
   return create(BaseTXNSchema, base);

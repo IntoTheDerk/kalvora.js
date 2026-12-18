@@ -31,12 +31,12 @@
 
 import { create, fromBinary } from '@bufbuild/protobuf';
 import { Code, type Client } from '@connectrpc/connect';
+import bs58 from 'bs58';
 
 import { TimestampSchema } from '../../proto/generated/google/protobuf/timestamp_pb.js';
 import {
   APIService,
   BalanceRequestSchema,
-  BaseFeeRequestSchema,
   BlockRequestSchema,
   CONFIRMATION_LEVEL,
   ContractFeeRequestSchema,
@@ -50,9 +50,11 @@ import {
   type ProposalDetailResponse,
   type SigningWalletResponse,
   ProposalLedgerRequestSchema,
+  RetiredAlgorithmsRequestSchema,
   SmartContractEventsSearchRequestSchema,
   TokenFeeInfoRequestSchema,
   TotalBalanceRequestSchema,
+  WalletByPublicKeyRequestSchema,
   type ProposalLedgerResponse,
   type ProposalStatus,
   type SmartContractEventsResponse
@@ -62,8 +64,10 @@ import {
   TRANSACTION_TYPE,
   type ContractFees,
   type InstrumentContract,
+  type KeyAlgorithm,
   type PreGovernance,
-  type PublicKey
+  type PublicKey,
+  type PublicKeyEntry
 } from '../../proto/generated/txn_pb.js';
 import { NFTSchema, type NFT } from '../../proto/generated/validator_pb.js';
 import {
@@ -73,10 +77,20 @@ import {
   type Block,
   type Proposal
 } from '../../proto/generated/validator_pb.js';
-import { additionalFeeSigner } from '../grpc/api/validator-api-client.js';
+import {
+  buildBaseFeeRequest,
+  type BaseFeeRequestOptions,
+  type RetiredAlgorithmsInfo,
+  type WalletByPublicKeyInfo
+} from '../grpc/api/validator-api-client.js';
 import { createClient } from '../grpc/client-factory.js';
 import { isKalvoraRpcError } from '../grpc/errors.js';
 import { decodeWalletAddress } from '../shared/crypto/falcon-address.js';
+import {
+  isCanonicalPqcPublicKey,
+  isSupportedKeyAlgorithm,
+  type SupportedKeyAlgorithm
+} from '../shared/crypto/pqc-algorithms.js';
 import { signerPublicKey } from '../shared/tx/base.js';
 import { parseAddress, parseHash32, parseUint64, requireContractId, toTimestampInit } from '../shared/tx/standard.js';
 import { bytesEqual, bytesToHex } from '../shared/utils/byte-utils.js';
@@ -95,6 +109,31 @@ import { decodeBalanceNonceAddress, itemContractDatabaseKey, latin1ToBytes } fro
 // ============================================================================
 // RESULT TYPES
 // ============================================================================
+
+export type { BaseFeeRequestOptions, RetiredAlgorithmsInfo, WalletByPublicKeyInfo };
+
+/** Finalized Multi-PQC wallet identity returned by `GetSigningWallet`. */
+export interface MultiPqcSigningWallet {
+  readonly merkleRoot: Uint8Array;
+  readonly keys: readonly PublicKeyEntry[];
+}
+
+export function isMultiPqcWallet(
+  response: SigningWalletResponse | undefined
+): response is SigningWalletResponse {
+  return Boolean(
+    response &&
+    (response.keys.length > 0 || response.merkleRoot.length > 0) &&
+    response.identity.case !== 'policy'
+  );
+}
+
+export function getMultiPqcSigningWallet(
+  response: SigningWalletResponse | undefined
+): MultiPqcSigningWallet | undefined {
+  if (!isMultiPqcWallet(response)) return undefined;
+  return { merkleRoot: response.merkleRoot, keys: response.keys };
+}
 
 /** Balance of one token in one wallet. */
 export interface TokenBalance {
@@ -449,14 +488,64 @@ export class KalvoraQueryClient {
   /** Finalized signing identity. An empty response means the wallet has not registered yet. */
   async getSigningWallet(address: string): Promise<SigningWalletResponse | undefined> {
     const response = await this.raw.getSigningWallet({ walletAddress: decodeWalletAddress(address) });
-    return response.identity.case === undefined ? undefined : response;
+    if (response.keys.length === 0 && response.merkleRoot.length === 0 && response.identity.case !== 'policy') {
+      return undefined;
+    }
+    return response;
   }
 
-  /** Resolve the registry key for an operator address obtained from a trusted assignment. */
+  /** Finalized Multi-PQC wallet record (`merkleRoot` and active `keys[]`), or `undefined` if unregistered/policy. */
+  async getMultiPqcSigningWallet(address: string): Promise<MultiPqcSigningWallet | undefined> {
+    return getMultiPqcSigningWallet(await this.getSigningWallet(address));
+  }
+
+  /** Look up wallet ownership and status (`active` vs permanently retired) by algorithm and raw public key. */
+  async getWalletByPublicKey(algorithm: SupportedKeyAlgorithm, rawPublicKey: Uint8Array): Promise<WalletByPublicKeyInfo> {
+    if (!isSupportedKeyAlgorithm(algorithm)) {
+      throw new Error(`Unsupported KeyAlgorithm: ${String(algorithm)}`);
+    }
+    if (!isCanonicalPqcPublicKey(algorithm, rawPublicKey)) {
+      throw new Error('Invalid or non-canonical PQC public key');
+    }
+    const response = await this.raw.getWalletByPublicKey(create(WalletByPublicKeyRequestSchema, {
+      algorithm: algorithm as unknown as KeyAlgorithm,
+      rawPublicKey
+    }));
+    if (response.found && response.walletAddress.length > 0) {
+      return {
+        found: true,
+        active: response.active,
+        walletAddress: response.walletAddress,
+        walletAddressBase58: bs58.encode(response.walletAddress)
+      };
+    }
+    return {
+      found: response.found,
+      active: response.active
+    };
+  }
+
+  /** Query currently retired PQC algorithms from committed `H-1` `ALGOPOLICY` / `retired_algos_proxy` state. */
+  async getRetiredAlgorithms(): Promise<RetiredAlgorithmsInfo> {
+    const response = await this.raw.getRetiredAlgorithms(create(RetiredAlgorithmsRequestSchema, {}));
+    return {
+      retired: response.retired.filter((algo): algo is SupportedKeyAlgorithm => isSupportedKeyAlgorithm(algo)),
+      policyContractId: response.policyContractId
+    };
+  }
+
+  /** Resolve the registry keys and Merkle root for an operator address obtained from a trusted assignment. */
   async resolveOperator(address: string): Promise<RegisteredOperator> {
     const wallet = await this.getSigningWallet(address);
-    if (wallet?.identity.case !== 'falcon') throw new Error('Operator must be a registered single-key wallet');
-    const operator = { address, key: wallet.identity.value };
+    const multiPqc = getMultiPqcSigningWallet(wallet);
+    if (!multiPqc || multiPqc.keys.length === 0) {
+      throw new Error('Operator must be a registered Multi-PQC wallet');
+    }
+    const operator: RegisteredOperator = {
+      address,
+      merkleRoot: multiPqc.merkleRoot,
+      keys: multiPqc.keys
+    };
     if (!matchesOperatorAddress(operator)) {
       throw new Error('Registered operator key does not derive the trusted address');
     }
@@ -592,15 +681,22 @@ export class KalvoraQueryClient {
    * Base fee parameters for a transaction type.
    *
    * @param txnType - Transaction type to price
-   * @param publicKey - Signer's public key (identifier string or protobuf).
-   *   Required by current nodes; key type affects the per-key fee.
+   * @param publicKey - Optional signer's public key (identifier string or protobuf)
+   * @param additionalSigner - Optional sponsor or validator operational co-signer
+   * @param feeOptions - Optional Milestone 1 single-wallet algorithm/binding fee options
    */
-  async getBaseFee(txnType: TRANSACTION_TYPE, publicKey: string | PublicKey, additionalSigner?: string | PublicKey): Promise<BaseFeeInfo> {
-    const response = await this.raw.baseFee(create(BaseFeeRequestSchema, {
+  async getBaseFee(
+    txnType: TRANSACTION_TYPE,
+    publicKey?: string | PublicKey,
+    additionalSigner?: string | PublicKey,
+    feeOptions?: BaseFeeRequestOptions
+  ): Promise<BaseFeeInfo> {
+    const response = await this.raw.baseFee(buildBaseFeeRequest(
       txnType,
-      publicKey: toPublicKey(publicKey),
-      ...(additionalSigner !== undefined ? { additionalSigner: additionalFeeSigner(additionalSigner) } : {})
-    }));
+      publicKey !== undefined ? toPublicKey(publicKey) : undefined,
+      additionalSigner,
+      feeOptions
+    ));
     return {
       keyFee: parseUintString(response.keyFee, 'keyFee'),
       byteFee: parseUintString(response.byteFee, 'byteFee'),

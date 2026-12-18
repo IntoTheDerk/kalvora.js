@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import vectors from '../../../docs/kalvora-js-protocol-handoff-2026-11-25/tests/transactions/falcon_wallet_vectors.json';
 import { WalletRegistrationSchema } from '../../../proto/generated/txn_pb.js';
+import { KEY_ALGORITHM } from '../../shared/crypto/pqc-algorithms.js';
 import { assertRegisteredSubmission } from '../../sign/resources.js';
 import { FalconWallet } from '../../wallet-creation/falcon.js';
+import { PqcKey } from '../../wallet-creation/pqc.js';
 import { buildWalletRegistration } from '../index.js';
 import {
   assembleMultisigRegistration, createMultisigWallet, getMultisigMemberAddress, importMultisigWallet,
@@ -59,7 +61,8 @@ describe('multisig room wallet', () => {
       expect(signed.base?.publicKey?.witnesses).toHaveLength(2);
       expect(() => prepareMultisigRegistration(room, 1, terms)).toThrow('multisig policy');
       const options = { ...terms, nonce: 1, grpcConfig: { transactionContext: terms } };
-      await expect(buildWalletRegistration({ rawPublicKey: a.rawPublicKey, variant: a.variant }, options)).rejects.toThrow('multisig');
+      const singlePqc = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024 });
+      await expect(buildWalletRegistration(singlePqc.toRegistrationInput(), options)).rejects.toThrow('multisig');
     } finally { now.mockRestore(); }
   });
 

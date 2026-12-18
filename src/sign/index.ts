@@ -24,6 +24,7 @@ export {
 // Signing workflows
 export {
   signAndFinalize,
+  signUpdateWalletKeys,
   signWithKey,
   signCoinTXN,
   signCoinTXNWithKeys,
@@ -31,13 +32,15 @@ export {
   getSponsorSigningBytes,
   finalizeTransactionHash,
   countersignTransaction,
+  sponsorTransaction,
+  resolveSignerAlgorithm,
   type TransactionSigner,
   type PolicySigner,
   type CoinTXNKeyPair
 } from './finalize.js';
 
-export { assertAuthenticationBudget } from './resources.js';
+export { assertAuthenticationBudget, assertRegisteredSubmission, allowsFeePayer } from './resources.js';
 export { createSigningDraft, importSigningDraft, type SigningDraft, type SigningDraftSnapshot,
   type DraftPolicy, type DraftProofTarget, type DetachedTransactionProof } from './draft.js';
 
-export { configureTransactionContext, assertTransactionContext, type TransactionContext } from './context.js';
+export { configureTransactionContext, assertTransactionContext, transactionContextFields, type TransactionContext } from './context.js';

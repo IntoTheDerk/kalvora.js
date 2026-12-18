@@ -112,3 +112,39 @@ describe('on-chain names', () => {
     expect(CORE_PROGRAM_ID).toBe('zera3giq7oM9QJaD6mY1ajGmakv9TZcax5Giky99HD8');
   });
 });
+
+describe('Multi-PQC Milestone 1 protocol constants', () => {
+  it('pins KeyAlgorithm enum values and parameter bounds', () => {
+    expect(sdk.KEY_ALGORITHM).toEqual({
+      UNSPECIFIED: 0,
+      FN_DSA_512: 1,
+      FN_DSA_1024: 2,
+      ML_DSA_44: 3,
+      ML_DSA_65: 4,
+      ML_DSA_87: 5,
+      SLH_DSA_SHA2_128S: 6,
+      SLH_DSA_SHA2_192S: 7,
+      SLH_DSA_SHA2_128F: 8,
+      SLH_DSA_SHA2_256S: 9
+    });
+    expect(sdk.MAX_PQC_PUBLIC_KEY_BYTES).toBe(2592);
+    expect(sdk.MAX_PQC_SECRET_KEY_BYTES).toBe(4896);
+    expect(sdk.MAX_PQC_SIGNATURE_BYTES).toBe(29792);
+    expect(sdk.WALLET_MERKLE_MAX_DEPTH).toBe(8);
+    expect(sdk.WALLET_MERKLE_MAX_LEAVES).toBe(256);
+    expect(sdk.WALLET_MERKLE_HASH_BYTES).toBe(32);
+    expect(sdk.WALLET_LEAF_SALT_BYTES).toBe(32);
+    expect(sdk.DIRECT_KEY_BINDING_NONCE_BYTES).toBe(32);
+  });
+
+  it('pins transaction types and auth DoS resource limits', () => {
+    expect(sdk.TRANSACTION_TYPE.REGISTER_WALLET_TYPE).toBe(25);
+    expect(sdk.TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE).toBe(26);
+    expect(sdk.TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE).toBe(27);
+    expect(sdk.MAX_AUTH_BYTES).toBe(512 * 1024);
+    expect(sdk.MAX_CPU_VERIFICATION_WEIGHT).toBe(128);
+    expect(sdk.MAX_VERIFICATIONS).toBe(64);
+    expect(sdk.MAX_VERIFICATION_BYTES).toBe(8 * 1024 * 1024);
+    expect(sdk.MAX_COIN_SLOTS).toBe(64);
+  });
+});

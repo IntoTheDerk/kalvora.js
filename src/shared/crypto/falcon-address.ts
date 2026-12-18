@@ -4,6 +4,8 @@ import bs58 from 'bs58';
 
 import type { FalconVariant, WalletHash } from '../../../proto/generated/txn_pb.js';
 
+import { isCanonicalPqcPublicKey, KEY_ALGORITHM } from './pqc-algorithms.js';
+
 // Numeric IDs are shared with txn.proto. Keep the wallet-only entry free of protobuf runtime imports.
 export const FALCON_VARIANT = { FALCON_512: 1, FALCON_1024: 2 } as const;
 export const WALLET_HASH = {
@@ -11,30 +13,31 @@ export const WALLET_HASH = {
   SHA3_256: 7, SHA3_512: 8, SHAKE256_1024: 9, SHAKE256_2048: 10, SHAKE256_4096: 11
 } as const;
 
+export function isValidWalletHash(walletHash: unknown): walletHash is WalletHash {
+  return typeof walletHash === 'number' && Number.isInteger(walletHash) && walletHash >= 1 && walletHash <= 11;
+}
+
 export function falconVariantFromKey(rawPublicKey: Uint8Array): FalconVariant {
+  if (!(rawPublicKey instanceof Uint8Array)) {
+    throw new Error('Invalid Falcon public key');
+  }
   if (rawPublicKey.length === 897 && rawPublicKey[0] === 0x09) {
-    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
-  }
-  const large = rawPublicKey.length === 1793 && rawPublicKey[0] === 0x0a;
-  if (!large) throw new Error('Invalid Falcon-1024 public key length or header');
-  // Validator canonical_key(): MSB-first 14-bit coefficients must be in [0, 12289).
-  let buffer = 0;
-  let bits = 0;
-  for (const byte of rawPublicKey.subarray(1)) {
-    buffer = (buffer << 8) | byte;
-    bits += 8;
-    if (bits >= 14) {
-      bits -= 14;
-      if (((buffer >>> bits) & 0x3fff) >= 12289) throw new Error('Non-canonical Falcon public key coefficient');
+    if (!isCanonicalPqcPublicKey(KEY_ALGORITHM.FN_DSA_512, rawPublicKey)) {
+      throw new Error('Non-canonical Falcon public key coefficient');
     }
+    return FALCON_VARIANT.FALCON_512;
   }
-  return FALCON_VARIANT.FALCON_1024;
+  if (rawPublicKey.length === 1793 && rawPublicKey[0] === 0x0a) {
+    if (!isCanonicalPqcPublicKey(KEY_ALGORITHM.FN_DSA_1024, rawPublicKey)) {
+      throw new Error('Non-canonical Falcon public key coefficient');
+    }
+    return FALCON_VARIANT.FALCON_1024;
+  }
+  throw new Error('Invalid Falcon public key length or header');
 }
 
 export function falconSignatureSize(variant: FalconVariant): number {
-  if (variant === FALCON_VARIANT.FALCON_512) {
-    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
-  }
+  if (variant === FALCON_VARIANT.FALCON_512) return 666;
   if (variant === FALCON_VARIANT.FALCON_1024) return 1280;
   throw new Error('Unknown Falcon variant');
 }

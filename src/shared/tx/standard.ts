@@ -41,6 +41,7 @@ import type { BaseTXN } from '../../../proto/generated/txn_pb.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { decodeRecipientAddress, isValidPublicKeyIdentifier } from '../crypto/address-utils.js';
 import { isWalletAddress } from '../crypto/falcon-address.js';
+import { isSupportedKeyAlgorithm, type SupportedKeyAlgorithm } from '../crypto/pqc-algorithms.js';
 import {
   UniversalFeeCalculator,
   type FeeConfigHelper,
@@ -114,6 +115,8 @@ export interface StandardTXNOptions extends TransactionTimeOptions {
   interfaceFee?: string;
   /** Base58 address that receives the interface fee. */
   interfaceAddress?: string;
+  /** Signing KeyAlgorithm (1..9) recorded in `BaseTXN.signature_algorithm`. */
+  signatureAlgorithm?: SupportedKeyAlgorithm;
 }
 
 /**
@@ -128,6 +131,8 @@ export interface BuildStandardTransactionParams<Desc extends DescMessage> {
   schema: Desc;
   /** Base58 public key identifier of the signer (e.g. `A_c_…`). */
   publicKeyId: string;
+  /** Explicit signing KeyAlgorithm (1..9) recorded in `BaseTXN.signature_algorithm`. */
+  signatureAlgorithm?: SupportedKeyAlgorithm;
   /**
    * Contract the transaction acts on. Used to look up fee information; pass
    * `undefined` for transactions that are not bound to a single contract.
@@ -357,12 +362,25 @@ export async function buildStandardTransaction<Desc extends DescMessage>(
     throw new Error('safeSend must be a boolean');
   }
 
+  if (
+    params.signatureAlgorithm !== undefined &&
+    options.signatureAlgorithm !== undefined &&
+    params.signatureAlgorithm !== options.signatureAlgorithm
+  ) {
+    throw new Error('Conflicting signatureAlgorithm values supplied');
+  }
+  const signatureAlgorithm = params.signatureAlgorithm ?? options.signatureAlgorithm;
+  if (signatureAlgorithm !== undefined && !isSupportedKeyAlgorithm(signatureAlgorithm)) {
+    throw new Error(`Unsupported signatureAlgorithm: ${String(signatureAlgorithm)}`);
+  }
+
   const nonce = await resolveNonce(operation, publicKeyId, options);
 
   const base: BaseTXN = buildStandardBaseTXN({
     publicKeyId,
     nonce,
     feeId,
+    ...(signatureAlgorithm !== undefined ? { signatureAlgorithm } : {}),
     ...(options.grpcConfig?.transactionContext && { context: options.grpcConfig.transactionContext }),
     ...(options.memo !== undefined ? { memo: options.memo } : {}),
     ...transactionTimeOptions(options),

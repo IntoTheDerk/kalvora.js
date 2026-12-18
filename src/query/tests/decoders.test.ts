@@ -76,6 +76,9 @@ function makeBlock(): Block {
       contractTxns: [{ base: { hash: hash32(0x06) }, symbol: 'TST' }],
       allowanceTxns: [{ base: { hash: hash32(0x07) } }],
       proposalCancelTxns: [{}], // no base → empty hash
+      walletRegistrations: [{ base: { hash: hash32(0x08) } }],
+      activateWalletKeyTxns: [{ base: { hash: hash32(0x09) } }],
+      updateWalletKeysTxns: [{ base: { hash: hash32(0x0a) } }],
       txnFeesAndStatus: [
         {
           txnHash: hash32(0x01),
@@ -294,7 +297,10 @@ describe('listBlockTransactions', () => {
       ['governanceVotes', TRANSACTION_TYPE.VOTE_TYPE, hex32(0x04)],
       ['smartContractExecutes', TRANSACTION_TYPE.SMART_CONTRACT_EXECUTE_TYPE, hex32(0x05)],
       ['allowanceTxns', TRANSACTION_TYPE.ALLOWANCE_TYPE, hex32(0x07)],
-      ['proposalCancelTxns', TRANSACTION_TYPE.PROPOSAL_CANCEL_TYPE, '']
+      ['proposalCancelTxns', TRANSACTION_TYPE.PROPOSAL_CANCEL_TYPE, ''],
+      ['walletRegistrations', TRANSACTION_TYPE.REGISTER_WALLET_TYPE, hex32(0x08)],
+      ['activateWalletKeyTxns', TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE, hex32(0x09)],
+      ['updateWalletKeysTxns', TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE, hex32(0x0a)]
     ]);
     expect(txns[0]?.txn.$typeName).toBe('kal_txn.CoinTXN');
     expect(txns[3]?.txn.$typeName).toBe('kal_txn.InstrumentContract');
@@ -436,7 +442,7 @@ describe('summarizeBlock', () => {
     expect(summary.previousHash).toBe(hex32(0xcd));
     expect(summary.version).toBe(100_002n);
     expect(summary.timestamp?.toISOString()).toBe(new Date(1_700_000_000_987).toISOString());
-    expect(summary.transactionCount).toBe(8);
+    expect(summary.transactionCount).toBe(11);
     expect(summary.transactionsByType).toEqual({
       COIN_TYPE: 2,
       MINT_TYPE: 1,
@@ -444,7 +450,10 @@ describe('summarizeBlock', () => {
       VOTE_TYPE: 1,
       SMART_CONTRACT_EXECUTE_TYPE: 1,
       ALLOWANCE_TYPE: 1,
-      PROPOSAL_CANCEL_TYPE: 1
+      PROPOSAL_CANCEL_TYPE: 1,
+      REGISTER_WALLET_TYPE: 1,
+      ACTIVATE_WALLET_KEY_TYPE: 1,
+      UPDATE_WALLET_KEYS_TYPE: 1
     });
     expect(summary.results.map(r => [r.hash, r.success])).toEqual([
       [hex32(0x01), true],
@@ -469,6 +478,6 @@ describe('summarizeBlock', () => {
     const json = JSON.stringify(summarizeBlock(makeBlock()), (key, value: unknown) =>
       key === 'raw' ? undefined : typeof value === 'bigint' ? value.toString() : value
     );
-    expect(JSON.parse(json)).toMatchObject({ height: '42', transactionCount: 8 });
+    expect(JSON.parse(json)).toMatchObject({ height: '42', transactionCount: 11 });
   });
 });

@@ -12,7 +12,12 @@ import { vi } from 'vitest';
 
 import { GuardianService, PayloadRequestSchema } from '../../../proto/generated/guardian_pb.js';
 import { APIService, NonceRequestSchema } from '../../../proto/generated/kal_api_pb.js';
-import { CoinTXNSchema, TXNService } from '../../../proto/generated/txn_pb.js';
+import {
+  ActivateWalletKeyTXNSchema,
+  CoinTXNSchema,
+  TXNService,
+  UpdateWalletKeysTXNSchema
+} from '../../../proto/generated/txn_pb.js';
 import { NonceRequestSchema as ValidatorNonceRequestSchema, ValidatorService } from '../../../proto/generated/validator_pb.js';
 import { createClient } from '../client-factory.js';
 
@@ -41,10 +46,16 @@ describe('createClient request paths', () => {
   it.each([
     ['APIService.Nonce', `${ENDPOINT}/api/Nonce`],
     ['APIService.GetSigningWallet', `${ENDPOINT}/api/GetSigningWallet`],
+    ['APIService.GetWalletByPublicKey', `${ENDPOINT}/api/GetWalletByPublicKey`],
+    ['APIService.GetRetiredAlgorithms', `${ENDPOINT}/api/GetRetiredAlgorithms`],
     ['APIService.ProposalDetail', `${ENDPOINT}/api/ProposalDetail`],
     ['TXNService.RegisterWallet', `${ENDPOINT}/txn/RegisterWallet`],
+    ['TXNService.ActivateWalletKey', `${ENDPOINT}/txn/ActivateWalletKey`],
+    ['TXNService.UpdateWalletKeys', `${ENDPOINT}/txn/UpdateWalletKeys`],
     ['TXNService.Coin', `${ENDPOINT}/txn/Coin`],
     ['ValidatorService.Nonce', `${ENDPOINT}/validator/Nonce`],
+    ['ValidatorService.ValidatorActivateWalletKey', `${ENDPOINT}/validator/ValidatorActivateWalletKey`],
+    ['ValidatorService.ValidatorUpdateWalletKeys', `${ENDPOINT}/validator/ValidatorUpdateWalletKeys`],
     ['GuardianService.GetPayload', `${ENDPOINT}/guardian/GetPayload`]
   ])('rewrites %s to the Envoy alias %s', async (method, expected) => {
     const { urls, fetch } = capturingFetch();
@@ -52,11 +63,21 @@ describe('createClient request paths', () => {
     const call: Record<string, () => Promise<unknown>> = {
       'APIService.Nonce': () => createClient(APIService, config).nonce(create(NonceRequestSchema, {})),
       'APIService.GetSigningWallet': () => createClient(APIService, config).getSigningWallet({}),
+      'APIService.GetWalletByPublicKey': () => createClient(APIService, config).getWalletByPublicKey({}),
+      'APIService.GetRetiredAlgorithms': () => createClient(APIService, config).getRetiredAlgorithms({}),
       'APIService.ProposalDetail': () => createClient(APIService, config).proposalDetail({}),
       'TXNService.RegisterWallet': () => createClient(TXNService, config).registerWallet({}),
+      'TXNService.ActivateWalletKey': () =>
+        createClient(TXNService, config).activateWalletKey(create(ActivateWalletKeyTXNSchema, {})),
+      'TXNService.UpdateWalletKeys': () =>
+        createClient(TXNService, config).updateWalletKeys(create(UpdateWalletKeysTXNSchema, {})),
       'TXNService.Coin': () => createClient(TXNService, config).coin(create(CoinTXNSchema, {})),
       'ValidatorService.Nonce': () =>
         createClient(ValidatorService, config).nonce(create(ValidatorNonceRequestSchema, {})),
+      'ValidatorService.ValidatorActivateWalletKey': () =>
+        createClient(ValidatorService, config).validatorActivateWalletKey(create(ActivateWalletKeyTXNSchema, {})),
+      'ValidatorService.ValidatorUpdateWalletKeys': () =>
+        createClient(ValidatorService, config).validatorUpdateWalletKeys(create(UpdateWalletKeysTXNSchema, {})),
       'GuardianService.GetPayload': () =>
         createClient(GuardianService, config).getPayload(create(PayloadRequestSchema, {}))
     };

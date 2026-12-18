@@ -7,12 +7,14 @@ import { describe, it, expect } from 'vitest';
 
 
 import {
+  ActivateWalletKeyTXNSchema,
   CoinTXNSchema,
   GovernanceVoteSchema,
   BaseTXNSchema,
   SmartContractExecuteTXNSchema,
   InstrumentContractSchema,
-  ContractUpdateTXNSchema
+  ContractUpdateTXNSchema,
+  UpdateWalletKeysTXNSchema
 } from '../../../proto/generated/txn_pb.js';
 import type {
   CoinTXN,
@@ -466,5 +468,24 @@ describe('signAndFinalize — roundtrip', () => {
     expect(signed.base?.signature).toBeInstanceOf(Uint8Array);
     expect(signed.base!.signature!.length).toBe(64);
     expect(signed.base?.hash).toBeInstanceOf(Uint8Array);
+  });
+
+  it('should register and roundtrip ActivateWalletKeyTXN and UpdateWalletKeysTXN', () => {
+    const types = getRegisteredTypes();
+    expect(types).toContain('kal_txn.ActivateWalletKeyTXN');
+    expect(types).toContain('kal_txn.UpdateWalletKeysTXN');
+
+    const activate = create(ActivateWalletKeyTXNSchema, {
+      leafIndex: 1,
+      leafSalt: new Uint8Array(32).fill(7)
+    });
+    const activateDec = deserializeTransaction(serializeTransaction(activate, ActivateWalletKeyTXNSchema));
+    expect(activateDec.$typeName).toBe('kal_txn.ActivateWalletKeyTXN');
+
+    const update = create(UpdateWalletKeysTXNSchema, {
+      clearMerkleRoot: true
+    });
+    const updateDec = deserializeTransaction(serializeTransaction(update, UpdateWalletKeysTXNSchema));
+    expect(updateDec.$typeName).toBe('kal_txn.UpdateWalletKeysTXN');
   });
 });

@@ -3,11 +3,21 @@ import { clone, create, toBinary } from '@bufbuild/protobuf';
 
 import {
   AttestationKeySchema, PublicKeySchema, ValidatorHeartbeatSchema, ValidatorRegistrationSchema, ValidatorSchema,
-  type AttestationKey, type BaseTXN, type PublicKey, type Validator, type ValidatorHeartbeat, type ValidatorRegistration
+  type AttestationKey, type BaseTXN, type PublicKey, type Validator, type ValidatorHeartbeat, type ValidatorRegistration, type WalletHash
 } from '../../proto/generated/txn_pb.js';
 import { ValidatorService } from '../../proto/generated/validator_pb.js';
 import { createClient } from '../grpc/client-factory.js';
-import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, isWalletAddress, isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
+import { decodeWalletAddress, deriveFalconAddress, isWalletAddress, isWalletAddressBytes } from '../shared/crypto/falcon-address.js';
+import {
+  isCanonicalPqcPublicKey,
+  isCanonicalPqcSignature,
+  isSupportedKeyAlgorithm,
+  KEY_ALGORITHM,
+  pqcAlgorithmName,
+  type SupportedKeyAlgorithm,
+  verifyPqcSignature
+} from '../shared/crypto/pqc-algorithms.js';
+import { deriveMerkleWalletAddress } from '../shared/crypto/wallet-merkle.js';
 import { KALVORA_NATIVE_TOKEN } from '../shared/network/constants.js';
 import { getAddressAndNonce } from '../shared/tx/base.js';
 import { buildStandardTransaction, parseUint64, toTimestampInit, type StandardTXNOptions } from '../shared/tx/standard.js';
@@ -17,12 +27,20 @@ import { finalizeTransactionHash, getTransactionSigningBytes, signAndFinalize } 
 import { assertRegisteredSubmission } from '../sign/resources.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 import type { GRPCConfig } from '../types/index.js';
-import { verifyFalconSignature } from '../wallet-creation/falcon.js';
+
+export const VALIDATOR_HEARTBEAT_MAX_SIGNED_BYTES = 64 * 1024;
 
 export type ValidatorOpsTXNOptions = StandardTXNOptions;
-export type ValidatorWalletSigner = Required<KalvoraSigner>;
-type ValidatorWalletIdentity = Pick<ValidatorWalletSigner, 'walletAddress' | 'rawPublicKey' | 'walletHash' | 'chainId'> &
-  Partial<Pick<ValidatorWalletSigner, 'variant'>>;
+export type ValidatorWalletSigner = KalvoraSigner & {
+  walletAddress: string;
+  rawPublicKey: Uint8Array;
+  walletHash: WalletHash;
+  chainId: Uint8Array;
+};
+type ValidatorWalletIdentity = Pick<
+  ValidatorWalletSigner,
+  'walletAddress' | 'rawPublicKey' | 'walletHash' | 'chainId' | 'algorithm' | 'variant'
+> & { merkleRoot?: Uint8Array };
 
 /** BLS12-381 attestation key and proof supplied by the validator operator. */
 export interface AttestationKeyInput {
@@ -85,6 +103,10 @@ export interface ValidatorRegistrationInput {
    * Registered operational wallet address. Omit for deregistration.
    */
   generatedPublicKey?: string;
+  /**
+   * KeyAlgorithm (1..9) of the operational key. Omit for deregistration.
+   */
+  generatedSignatureAlgorithm?: SupportedKeyAlgorithm;
 }
 
 export interface ValidatorHeartbeatInput {
@@ -212,23 +234,60 @@ export async function buildValidatorRegistrationTXN(
   if (options.proofLayout?.sponsor) throw new Error('Validator registration cannot be sponsored');
   const operator = register ? requirePublicKeyId(input.generatedPublicKey, 'generatedPublicKey') : undefined;
   if (!register && input.generatedPublicKey !== undefined) throw new Error('Deregistration must omit the generated public key');
+  if (!register && input.generatedSignatureAlgorithm !== undefined &&
+      (input.generatedSignatureAlgorithm as number) !== KEY_ALGORITHM.UNSPECIFIED) {
+    throw new Error('Deregistration must omit generatedSignatureAlgorithm');
+  }
+  if (register && input.generatedSignatureAlgorithm !== undefined && !isSupportedKeyAlgorithm(input.generatedSignatureAlgorithm)) {
+    throw new Error(`Unsupported generatedSignatureAlgorithm: ${String(input.generatedSignatureAlgorithm)}`);
+  }
   if (operator === owner) throw new Error('Owner and operator must use distinct wallets');
   return buildStandardTransaction({
     operation: 'buildValidatorRegistrationTXN', schema: ValidatorRegistrationSchema, publicKeyId: owner,
-    fields: { validator, register, ...(operator && { generatedPublicKey: { walletAddress: decodeWalletAddress(operator) } }) },
+    fields: {
+      validator,
+      register,
+      ...(operator && { generatedPublicKey: { walletAddress: decodeWalletAddress(operator) } }),
+      ...(operator && input.generatedSignatureAlgorithm !== undefined && {
+        generatedSignatureAlgorithm: input.generatedSignatureAlgorithm
+      })
+    },
     options
   });
 }
 
-function checkSigner(signer: ValidatorWalletIdentity, address: Uint8Array | undefined): void {
-  if (!Number.isInteger(signer.walletHash) || !(signer.chainId instanceof Uint8Array) || signer.chainId.length !== 32 ||
-      (signer.variant !== undefined && signer.variant !== falconVariantFromKey(signer.rawPublicKey))) {
+function resolveIdentityAlgorithm(signer: ValidatorWalletIdentity): SupportedKeyAlgorithm {
+  const algo = signer.algorithm ?? (signer.variant as SupportedKeyAlgorithm | undefined);
+  if (!isSupportedKeyAlgorithm(algo)) {
     throw new Error('Invalid validator wallet signer metadata');
   }
-  if (!address || !bytesEqual(address, decodeWalletAddress(signer.walletAddress)) ||
-      !bytesEqual(address, deriveFalconAddress(signer.rawPublicKey, signer.walletHash))) {
+  if (signer.algorithm !== undefined && signer.variant !== undefined && signer.algorithm !== signer.variant) {
+    throw new Error('Invalid validator wallet signer metadata');
+  }
+  return algo;
+}
+
+function checkSigner(signer: ValidatorWalletIdentity, address: Uint8Array | undefined): SupportedKeyAlgorithm {
+  if (!Number.isInteger(signer.walletHash) || !(signer.chainId instanceof Uint8Array) || signer.chainId.length !== 32) {
+    throw new Error('Invalid validator wallet signer metadata');
+  }
+  const algo = resolveIdentityAlgorithm(signer);
+  if (!isCanonicalPqcPublicKey(algo, signer.rawPublicKey)) {
+    throw new Error('Invalid validator wallet signer metadata');
+  }
+  if (!address || !bytesEqual(address, decodeWalletAddress(signer.walletAddress))) {
     throw new Error('Signer does not match the registered wallet address');
   }
+  if (signer.merkleRoot instanceof Uint8Array) {
+    if (!bytesEqual(address, deriveMerkleWalletAddress(signer.merkleRoot, signer.walletHash))) {
+      throw new Error('Signer does not match the registered wallet address');
+    }
+  } else if (signer.algorithm === undefined) {
+    if (!bytesEqual(address, deriveFalconAddress(signer.rawPublicKey, signer.walletHash))) {
+      throw new Error('Signer does not match the registered wallet address');
+    }
+  }
+  return algo;
 }
 
 function singleAddress(key?: PublicKey): Uint8Array {
@@ -260,19 +319,23 @@ export async function attachGeneratedSignature(
   if (!txn.register || !txn.base?.signature || txn.base.feePayer) throw new Error('Expected an owner-signed, unsponsored assignment');
   checkAssignment(txn);
   if (bytesEqual(owner.rawPublicKey, operator.rawPublicKey)) throw new Error('Owner and operator must use distinct underlying keys');
-  checkSigner(owner, txn.base.publicKey?.walletAddress);
-  checkSigner(operator, txn.generatedPublicKey?.walletAddress);
+  const ownerAlgo = checkSigner(owner, txn.base.publicKey?.walletAddress);
+  const opAlgo = checkSigner(operator, txn.generatedPublicKey?.walletAddress);
+  if (txn.generatedSignatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED && txn.generatedSignatureAlgorithm !== opAlgo) {
+    throw new Error('generatedSignatureAlgorithm does not match operational signer');
+  }
   assertTransactionContext(txn, { chainId: owner.chainId });
   const context = { chainId: operator.chainId };
   const bytes = getTransactionSigningBytes(txn, context);
   const ownerProof = txn.base.signature.slice();
-  if (!verifyFalconSignature(owner.rawPublicKey, bytes, ownerProof)) throw new Error('Invalid owner signature');
+  if (!verifyPqcSignature(ownerAlgo, owner.rawPublicKey, bytes, ownerProof)) throw new Error('Invalid owner signature');
   const original = toBinary(ValidatorRegistrationSchema, txn);
   const signature = await operator.sign(bytes.slice());
   if (!bytesEqual(original, toBinary(ValidatorRegistrationSchema, txn))) throw new Error('Assignment changed while signing');
-  if (!verifyFalconSignature(operator.rawPublicKey, bytes, signature)) throw new Error('Invalid operator signature');
+  if (!verifyPqcSignature(opAlgo, operator.rawPublicKey, bytes, signature)) throw new Error('Invalid operator signature');
   const completed = clone(ValidatorRegistrationSchema, txn);
   completed.generatedSignature = signature;
+  completed.generatedSignatureAlgorithm = opAlgo;
   finalizeTransactionHash(completed, context);
   assertRegisteredSubmission(completed);
   return Object.assign(txn, completed);
@@ -285,9 +348,17 @@ export async function createValidatorRegistrationTXN(
 ): Promise<ValidatorRegistration> {
   if (input.register !== Boolean(operator)) throw new Error('Supply an operational signer only for an assignment');
   if (operator && input.generatedPublicKey !== undefined && input.generatedPublicKey !== operator.walletAddress) throw new Error('Operational wallet mismatch');
-  const txn = await buildValidatorRegistrationTXN({ ...input, ...(operator && { generatedPublicKey: operator.walletAddress }) }, {
-    ...options, grpcConfig: { transactionContext: { chainId: owner.chainId }, ...options.grpcConfig },
-    proofLayout: { ...options.proofLayout, owner: owner.variant, ...(operator && { operator: operator.variant }) }
+  const ownerAlgo = resolveIdentityAlgorithm(owner);
+  const opAlgo = operator ? resolveIdentityAlgorithm(operator) : undefined;
+  const txn = await buildValidatorRegistrationTXN({
+    ...input,
+    ...(operator && { generatedPublicKey: operator.walletAddress }),
+    ...(opAlgo !== undefined && input.generatedSignatureAlgorithm === undefined && { generatedSignatureAlgorithm: opAlgo })
+  }, {
+    ...options,
+    signatureAlgorithm: options.signatureAlgorithm ?? ownerAlgo,
+    grpcConfig: { transactionContext: { chainId: owner.chainId }, ...options.grpcConfig },
+    proofLayout: { ...options.proofLayout, owner: ownerAlgo, ...(opAlgo !== undefined && { operator: opAlgo }) }
   });
   checkSigner(owner, txn.base?.publicKey?.walletAddress);
   await signAndFinalize(txn, owner);
@@ -303,7 +374,17 @@ export async function sendValidatorRegistrationTXN(txn: ValidatorRegistration, g
   if (grpcConfig.transactionContext) assertTransactionContext(signed, grpcConfig.transactionContext);
   if (grpcConfig.transactionContext || base.publicKey?.walletAddress || signed.validator?.publicKey?.walletAddress || signed.generatedPublicKey?.walletAddress) {
     checkAssignment(signed);
-    if (signed.register && signed.generatedSignature.length !== 1280) throw new Error('Expected a padded Falcon-1024 operational signature');
+    if (signed.register) {
+      if (signed.generatedSignatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED) {
+        if (!isCanonicalPqcSignature(signed.generatedSignatureAlgorithm, signed.generatedSignature)) {
+          throw new Error(signed.generatedSignatureAlgorithm === KEY_ALGORITHM.FN_DSA_1024
+            ? 'Expected a padded Falcon-1024 operational signature'
+            : `Expected canonical ${pqcAlgorithmName(signed.generatedSignatureAlgorithm)} operational signature`);
+        }
+      } else if (signed.generatedSignature.length !== 1280) {
+        throw new Error('Expected a padded Falcon-1024 operational signature');
+      }
+    }
     assertRegisteredSubmission(signed);
   }
   await createClient(ValidatorService, grpcConfig).validatorRegistration(signed);
@@ -334,7 +415,7 @@ export async function buildValidatorHeartbeatTXN(
 function checkHeartbeat(txn: ValidatorHeartbeat): void {
   const base = requireSigned(txn);
   if (base.feePayer || base.interfaceFee !== undefined || base.interfaceFeeId !== undefined || base.interfaceAddress !== undefined ||
-      new TextEncoder().encode(base.memo).length > 64 || toBinary(ValidatorHeartbeatSchema, txn).length > 4096) {
+      new TextEncoder().encode(base.memo).length > 64 || toBinary(ValidatorHeartbeatSchema, txn).length > VALIDATOR_HEARTBEAT_MAX_SIGNED_BYTES) {
     throw new Error('Heartbeat exceeds its signed size or memo limit, or includes prohibited fee fields');
   }
 }
@@ -342,9 +423,12 @@ function checkHeartbeat(txn: ValidatorHeartbeat): void {
 export async function createValidatorHeartbeatTXN(
   input: ValidatorHeartbeatInput, operator: ValidatorWalletSigner, options: ValidatorOpsTXNOptions = {}
 ): Promise<ValidatorHeartbeat> {
+  const opAlgo = resolveIdentityAlgorithm(operator);
   const txn = await buildValidatorHeartbeatTXN(input, {
-    ...options, grpcConfig: { transactionContext: { chainId: operator.chainId }, ...options.grpcConfig },
-    proofLayout: { ...options.proofLayout, owner: operator.variant }
+    ...options,
+    signatureAlgorithm: options.signatureAlgorithm ?? opAlgo,
+    grpcConfig: { transactionContext: { chainId: operator.chainId }, ...options.grpcConfig },
+    proofLayout: { ...options.proofLayout, owner: opAlgo }
   });
   checkSigner(operator, txn.base?.publicKey?.walletAddress);
   await signAndFinalize(txn, operator);

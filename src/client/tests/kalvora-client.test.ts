@@ -10,17 +10,27 @@ import { Code, ConnectError, createRouterTransport, type ServiceImpl } from '@co
 import { describe, expect, it, vi } from 'vitest';
 
 import { APIService, type BlockRequest } from '../../../proto/generated/kal_api_pb.js';
-import { TXNService, TXN_STATUS, type MintTXN, type WalletRegistration } from '../../../proto/generated/txn_pb.js';
+import {
+  type KeyAlgorithm,
+  TXNService,
+  TXN_STATUS,
+  type ActivateWalletKeyTXN,
+  type MintTXN,
+  type UpdateWalletKeysTXN,
+  type WalletRegistration
+} from '../../../proto/generated/txn_pb.js';
 import { BlockSchema, type Block } from '../../../proto/generated/validator_pb.js';
 import { deserializeTransaction, serializeTransaction } from '../../adapter/serialization.js';
 import { createMintTXN, buildMintTXN, type MintTXNInput } from '../../mint/index.js';
 import { GuardianQueryClient } from '../../query/guardian-client.js';
+import { KEY_ALGORITHM, keygenPqc } from '../../shared/crypto/pqc-algorithms.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN, KALVORA_PROTONET_NETWORK } from '../../shared/network/constants.js';
 import { bytesToHex } from '../../shared/utils/byte-utils.js';
 import { PROTONET_GRPC_CONFIG } from '../../shared/utils/testing-defaults/index.js';
 import { signAndFinalize } from '../../sign/finalize.js';
 import { ED25519_TEST_KEYS } from '../../test-utils/keys.test.js';
-import { FalconWallet } from '../../wallet-creation/falcon.js';
+import { PqcKey, PqcWallet } from '../../wallet-creation/pqc.js';
 import { buildWalletRegistration } from '../../wallet-registration/index.js';
 import { KalvoraClient, createKalvoraClient } from '../kalvora-client.js';
 import { KALVORA_NETWORKS, resolveNetwork, type KalvoraNetwork, type KalvoraNetworkName } from '../networks.js';
@@ -237,10 +247,12 @@ describe('KalvoraClient.submit', () => {
 
 describe('KalvoraClient.submitAndWait', () => {
   it('recovers a committed registration by its saved hash after a lost acknowledgement', async () => {
-    const owner = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: '47'.repeat(32) });
-    const transactionContext = { chainId: owner.chainId };
-    const registration = await buildWalletRegistration(owner, { nonce: 1n, feeAmountParts: '2000', grpcConfig: { transactionContext } });
-    const signed = await signAndFinalize(registration, owner);
+    const owner = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_65, networkName: 'kal_proto' });
+    const transactionContext = { chainId: deriveChainId('kal_proto', '47'.repeat(32)) };
+    const registration = await buildWalletRegistration(owner.toRegistrationInput(), {
+      nonce: 1n, feeAmountParts: '2000', grpcConfig: { transactionContext }
+    });
+    const signed = await signAndFinalize(registration, owner, transactionContext);
     const saved = serializeTransaction(signed);
     const hash = bytesToHex(signed.base!.hash!);
     let finalized: Block | undefined;
@@ -259,7 +271,9 @@ describe('KalvoraClient.submitAndWait', () => {
           throw new ConnectError('Unknown height', Code.NotFound);
         },
         nonce: () => ({ nonce: finalized ? 1n : 0n }),
-        getSigningWallet: () => finalized ? { identity: signed.identity } : {}
+        getSigningWallet: () => finalized
+          ? { merkleRoot: owner.merkleRoot, keys: [{ algorithm: owner.algorithm as KeyAlgorithm, rawPublicKey: owner.rawPublicKey }] }
+          : {}
       });
     });
     const client = new KalvoraClient({ grpc: { transactionContext, transport } });
@@ -270,8 +284,105 @@ describe('KalvoraClient.submitAndWait', () => {
     });
     expect(receipt).toMatchObject({ hash, blockHeight: 1n, success: true });
     expect(await client.query.getNonce(owner.walletAddress)).toBe(1n);
-    expect((await client.query.getSigningWallet(owner.walletAddress))?.identity).toEqual(signed.identity);
+    const signingWallet = await client.query.getMultiPqcSigningWallet(owner.walletAddress);
+    expect(signingWallet?.merkleRoot).toEqual(owner.merkleRoot);
+    expect(signingWallet?.keys[0]?.algorithm).toBe(KEY_ALGORITHM.ML_DSA_65);
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('wires getWalletByPublicKey, getRetiredAlgorithms, activateWalletKey, and updateWalletKeys', async () => {
+    const wallet = PqcWallet.generate({
+      algorithms: [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_44],
+      networkName: 'kal_proto'
+    });
+    const initialKey = wallet.getKey(KEY_ALGORITHM.FN_DSA_512);
+    const secondKey = wallet.getKey(KEY_ALGORITHM.ML_DSA_44);
+    const newMl65 = keygenPqc(KEY_ALGORITHM.ML_DSA_65);
+    const transactionContext = { chainId: deriveChainId('kal_proto', '47'.repeat(32)) };
+
+    let currentTip = 1n;
+    const blocks = new Map<bigint, Block>([
+      [0n, emptyBlock(0n)],
+      [1n, emptyBlock(1n)]
+    ]);
+    const activated: ActivateWalletKeyTXN[] = [];
+    const updated: UpdateWalletKeysTXN[] = [];
+
+    const transport = createRouterTransport(({ service }) => {
+      service(TXNService, {
+        activateWalletKey: req => {
+          activated.push(req);
+          currentTip += 1n;
+          blocks.set(currentTip, blockWith(currentTip, req.base!.hash!, TXN_STATUS.OK));
+          return {};
+        },
+        updateWalletKeys: req => {
+          updated.push(req);
+          currentTip += 1n;
+          blocks.set(currentTip, blockWith(currentTip, req.base!.hash!, TXN_STATUS.OK));
+          return {};
+        }
+      });
+      service(APIService, {
+        block: req => {
+          const height = requestedHeight(req);
+          const block = blocks.get(height);
+          if (!block) throw new ConnectError('Block not found', Code.NotFound);
+          return { block };
+        },
+        getWalletByPublicKey: () => ({
+          found: true,
+          active: true,
+          walletAddress: initialKey.rawPublicKey.slice(0, 32)
+        }),
+        getRetiredAlgorithms: () => ({
+          retired: [KEY_ALGORITHM.SLH_DSA_SHA2_128F],
+          policyContractId: 'ALGR9Dsp8xJD9vfkbZ4TNBA2SYAWGH2Zg99v9tv8XS3JynfYs'
+        })
+      });
+    });
+
+    const client = new KalvoraClient({ grpc: { transactionContext, transport } });
+    const lookup = await client.getWalletByPublicKey(KEY_ALGORITHM.FN_DSA_512, initialKey.rawPublicKey);
+    expect(lookup.found).toBe(true);
+    expect(lookup.active).toBe(true);
+    expect(lookup.walletAddressBase58).toBeTypeOf('string');
+
+    expect(await client.getRetiredAlgorithms()).toEqual({
+      retired: [KEY_ALGORITHM.SLH_DSA_SHA2_128F],
+      policyContractId: 'ALGR9Dsp8xJD9vfkbZ4TNBA2SYAWGH2Zg99v9tv8XS3JynfYs'
+    });
+
+    const actReceipt = await client.activateWalletKey(
+      secondKey.toActivateKeyInput(),
+      secondKey,
+      { nonce: 2n, feeAmountParts: '1000', wait: { pollIntervalMs: 1, timeoutMs: 2000 } }
+    );
+    expect(actReceipt.success).toBe(true);
+    expect(activated).toHaveLength(1);
+    expect(activated[0]?.base?.signatureAlgorithm).toBe(KEY_ALGORITHM.ML_DSA_44);
+
+    const updReceipt = await client.updateWalletKeys(
+      {
+        walletAddress: wallet.walletAddress,
+        signingAlgorithm: KEY_ALGORITHM.FN_DSA_512,
+        addKeys: [{
+          key: { algorithm: KEY_ALGORITHM.ML_DSA_65, rawPublicKey: newMl65.publicKey },
+          bindingNonce: new Uint8Array(32).fill(9),
+          ownershipSignature: new Uint8Array()
+        }]
+      },
+      initialKey,
+      {
+        nonce: 3n,
+        feeAmountParts: '1000',
+        bindingCredentials: { addKeys: [newMl65.secretKey] },
+        wait: { pollIntervalMs: 1, timeoutMs: 2000 }
+      }
+    );
+    expect(updReceipt.success).toBe(true);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.addKeys[0]?.ownershipSignature.length).toBeGreaterThan(0);
   });
 
   it('returns the confirmation from the block produced after submission (OK)', async () => {

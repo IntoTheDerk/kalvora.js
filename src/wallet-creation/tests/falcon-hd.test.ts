@@ -1,19 +1,31 @@
 import { createHash } from 'node:crypto';
 
-import { falcon1024padded } from '@noble/post-quantum/falcon.js';
+import { falcon1024padded, falcon512padded } from '@noble/post-quantum/falcon.js';
 import { entropyToMnemonic, mnemonicToSeedSync, wordlists } from 'bip39';
-import bs58 from 'bs58';
 import { describe, expect, it } from 'vitest';
 
-import { buildWalletRegistration, FalconKey as RootFalconKey, getTransactionSigningBytes, signAndFinalize } from '../../../index.js';
-import { FalconKey, FALCON_HD_V1, FALCON_HD_V2, FALCON_VARIANT, verifyFalconSignature, WALLET_HASH } from '../../../wallet.js';
+import { FalconKey as RootFalconKey } from '../../../index.js';
+import {
+  FalconKey,
+  FALCON_HD_V1,
+  FALCON_HD_V2,
+  FALCON_VARIANT,
+  verifyFalconSignature,
+  WALLET_HASH
+} from '../../../wallet.js';
 
 import v1Fixtures from './fixtures/falcon-hd-v1.json';
 import v2Fixtures from './fixtures/falcon-hd-v2.json';
 
 interface RecoveryVector {
-  mnemonic: string; passphrase: string; variant: 1 | 2;
-  accountIndex: number; seed48: string; publicKeySha256: string; publicKey?: string; walletAddress: string;
+  mnemonic: string;
+  passphrase: string;
+  variant: 1 | 2;
+  accountIndex: number;
+  seed48: string;
+  publicKeySha256: string;
+  publicKey?: string;
+  walletAddress: string;
 }
 const v1 = v1Fixtures as (RecoveryVector & { networkName: 'kal_proto' | 'kal_main' })[];
 const v2 = v2Fixtures as RecoveryVector[];
@@ -22,20 +34,26 @@ const protonet = { networkName: 'kal_proto' } as const;
 
 function checkVector(key: FalconKey, vector: RecoveryVector): void {
   expect(vector.seed48).toMatch(/^[0-9a-f]{96}$/u);
-  expect(falcon1024padded.keygen(Buffer.from(vector.seed48, 'hex')).publicKey).toEqual(key.rawPublicKey);
+  const impl = vector.variant === FALCON_VARIANT.FALCON_512 ? falcon512padded : falcon1024padded;
+  expect(impl.keygen(Buffer.from(vector.seed48, 'hex')).publicKey).toEqual(key.rawPublicKey);
   expect(createHash('sha256').update(key.rawPublicKey).digest('hex')).toBe(vector.publicKeySha256);
   expect(key.walletAddress).toBe(vector.walletAddress);
   if (vector.publicKey !== undefined) expect(key.publicKey).toBe(vector.publicKey);
 }
 
 describe('Falcon HD recovery v1', () => {
-  it.each(v1)('handles $networkName Falcon variant $variant account $accountIndex under Level 5 policy', vector => {
+  it.each(v1)('reproduces $networkName Falcon variant $variant account $accountIndex', vector => {
     const { networkName, variant, accountIndex, passphrase } = vector;
-    if (variant === FALCON_VARIANT.FALCON_512) {
-      expect(() => FalconKey.fromMnemonic(vector.mnemonic, { scheme: FALCON_HD_V1, networkName, variant, accountIndex, passphrase })).toThrow('Falcon-512 is disabled');
-      return;
-    }
-    checkVector(FalconKey.fromMnemonic(vector.mnemonic, { scheme: FALCON_HD_V1, networkName, variant, accountIndex, passphrase }), vector);
+    checkVector(
+      FalconKey.fromMnemonic(vector.mnemonic, {
+        scheme: FALCON_HD_V1,
+        networkName,
+        variant,
+        accountIndex,
+        passphrase
+      }),
+      vector
+    );
   });
 
   it('requires the original network for version 1 recovery', () => {
@@ -50,12 +68,8 @@ describe('Falcon HD recovery v1', () => {
 });
 
 describe('Falcon HD recovery v2', () => {
-  it.each(v2)('handles Falcon variant $variant account $accountIndex without a network under Level 5 policy', vector => {
+  it.each(v2)('reproduces Falcon variant $variant account $accountIndex without a network', vector => {
     const { variant, accountIndex, passphrase } = vector;
-    if (variant === FALCON_VARIANT.FALCON_512) {
-      expect(() => FalconKey.fromMnemonic(vector.mnemonic, { variant, accountIndex, passphrase })).toThrow('Falcon-512 is disabled');
-      return;
-    }
     checkVector(FalconKey.fromMnemonic(vector.mnemonic, { variant, accountIndex, passphrase }), vector);
   });
 
@@ -74,7 +88,9 @@ describe('Falcon HD recovery v2', () => {
     const alias = FalconKey.fromSeed(seed, { ...protonet, walletHash: WALLET_HASH.SHA3_256 });
     expect(alias.publicKey).toBe(key.publicKey);
     expect(alias.walletAddress).not.toBe(key.walletAddress);
-    expect(() => FalconKey.fromSeed(seed, { ...protonet, variant: FALCON_VARIANT.FALCON_512 })).toThrow('Falcon-512 is disabled');
+    const fn512 = FalconKey.fromSeed(seed, { ...protonet, variant: FALCON_VARIANT.FALCON_512 });
+    expect(fn512.variant).toBe(FALCON_VARIANT.FALCON_512);
+    expect(fn512.rawPublicKey).toHaveLength(897);
     expect(Uint8Array.from(seed)).toEqual(preserved);
   });
 
@@ -118,28 +134,15 @@ describe('Falcon HD recovery v2', () => {
     expect(() => FalconKey.fromSeed(seed, { ...protonet, walletHash: 0 })).toThrow();
   });
 
-  it('restores a derived key from a version 2 backup and signs an offline registration', async () => {
+  it('restores a derived key from a version 2 backup and signs offline data', async () => {
     const key = FalconKey.fromMnemonic(phrase, { accountIndex: 0x7fffffff });
     const backup = key.exportBackup();
     expect(backup.version).toBe(2);
     const restored = FalconKey.restore(JSON.parse(JSON.stringify(backup)));
     expect(restored.walletAddress).toBe(key.walletAddress);
-    const context = { chainId: new Uint8Array(32).fill(0x42) };
-    const registration = await buildWalletRegistration({ rawPublicKey: key.rawPublicKey, variant: key.variant }, {
-      nonce: 1n, feeAmountParts: '100', grpcConfig: { transactionContext: context }
-    });
-    const signingBytes = getTransactionSigningBytes(registration, context);
-    const otherChain = { chainId: new Uint8Array(32).fill(0x24) };
-    await expect(signAndFinalize(registration, restored, otherChain)).rejects.toThrow(/chainId/);
-    const signed = await signAndFinalize(registration, restored, context);
-    expect(signed.base?.publicKey?.walletAddress).toEqual(bs58.decode(key.walletAddress));
-    expect(verifyFalconSignature(key.rawPublicKey, signingBytes, signed.base!.signature!)).toBe(true);
-    const otherRegistration = await buildWalletRegistration({ rawPublicKey: key.rawPublicKey, variant: key.variant }, {
-      nonce: 1n, feeAmountParts: '100', timestamp: registration.base!.timestamp!, grpcConfig: { transactionContext: otherChain }
-    });
-    const otherBytes = getTransactionSigningBytes(otherRegistration, otherChain);
-    expect(verifyFalconSignature(key.rawPublicKey, otherBytes, signed.base!.signature!)).toBe(false);
-    await signAndFinalize(otherRegistration, restored, otherChain);
-    expect(verifyFalconSignature(key.rawPublicKey, otherBytes, otherRegistration.base!.signature!)).toBe(true);
+    const payload = Uint8Array.of(1, 2, 3, 4);
+    const sig = await restored.sign(payload);
+    expect(verifyFalconSignature(key.rawPublicKey, payload, sig)).toBe(true);
+    expect(verifyFalconSignature(key.rawPublicKey, Uint8Array.of(1, 2, 3, 5), sig)).toBe(false);
   });
 });

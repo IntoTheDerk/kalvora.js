@@ -25,6 +25,15 @@
  * @module client/kalvora-client
  */
 
+import { isMessage } from '@bufbuild/protobuf';
+
+import {
+  ActivateWalletKeyTXNSchema,
+  UpdateWalletKeysTXNSchema,
+  type ActivateWalletKeyTXN,
+  type UpdateWalletKeysTXN
+} from '../../proto/generated/txn_pb.js';
+import type { RetiredAlgorithmsInfo, WalletByPublicKeyInfo } from '../grpc/api/validator-api-client.js';
 import { submitTransaction, type AnyKalvoraTransaction } from '../grpc/transaction/transaction-client.js';
 import {
   KalvoraQueryClient,
@@ -33,7 +42,18 @@ import {
 } from '../query/api-client.js';
 import { GuardianQueryClient } from '../query/guardian-client.js';
 import { ValidatorQueryClient } from '../query/validator-client.js';
+import type { SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
+import type { ActivateWalletKeyInput } from '../shared/crypto/wallet-merkle.js';
+import type { StandardTXNOptions } from '../shared/tx/standard.js';
+import { signAndFinalize, signUpdateWalletKeys } from '../sign/finalize.js';
+import type { KalvoraSigner } from '../sign/signer.js';
 import type { GRPCConfig } from '../types/index.js';
+import { buildActivateWalletKey } from '../wallet-registration/activate-key.js';
+import {
+  buildUpdateWalletKeys,
+  type DirectKeyBindingCredential,
+  type UpdateWalletKeysInput
+} from '../wallet-registration/update-keys.js';
 
 import { resolveNetwork, type KalvoraNetwork, type KalvoraNetworkName } from './networks.js';
 
@@ -154,6 +174,88 @@ export class KalvoraClient {
     });
     if (result.blockHeight > this.heightHint) this.heightHint = result.blockHeight;
     return result;
+  }
+
+  /**
+   * Look up wallet ownership and status (`active` vs permanently retired) by algorithm and raw public key.
+   */
+  async getWalletByPublicKey(algorithm: SupportedKeyAlgorithm, rawPublicKey: Uint8Array): Promise<WalletByPublicKeyInfo> {
+    return this.query.getWalletByPublicKey(algorithm, rawPublicKey);
+  }
+
+  /**
+   * Query currently retired PQC algorithms from committed `H-1` `ALGOPOLICY` / `retired_algos_proxy` state.
+   */
+  async getRetiredAlgorithms(): Promise<RetiredAlgorithmsInfo> {
+    return this.query.getRetiredAlgorithms();
+  }
+
+  /**
+   * Submit a signed `ActivateWalletKeyTXN` and wait for inclusion, or build, sign, and submit one from input.
+   */
+  async activateWalletKey(txn: ActivateWalletKeyTXN, waitOptions?: SubmitAndWaitOptions): Promise<ConfirmedTransaction>;
+  async activateWalletKey(
+    input: ActivateWalletKeyInput,
+    signer: KalvoraSigner,
+    options?: StandardTXNOptions & { wait?: SubmitAndWaitOptions }
+  ): Promise<ConfirmedTransaction>;
+  async activateWalletKey(
+    txnOrInput: ActivateWalletKeyTXN | ActivateWalletKeyInput,
+    signerOrWait?: KalvoraSigner | SubmitAndWaitOptions,
+    options: StandardTXNOptions & { wait?: SubmitAndWaitOptions } = {}
+  ): Promise<ConfirmedTransaction> {
+    if (isMessage(txnOrInput, ActivateWalletKeyTXNSchema)) {
+      return this.submitAndWait(txnOrInput, signerOrWait as SubmitAndWaitOptions | undefined);
+    }
+    if (!signerOrWait || typeof (signerOrWait as KalvoraSigner).sign !== 'function') {
+      throw new Error('activateWalletKey requires a KalvoraSigner when building from input');
+    }
+    const signer = signerOrWait as KalvoraSigner;
+    const { wait, grpcConfig, ...txnOptions } = options;
+    const effectiveGrpc: GRPCConfig = { ...this.grpcConfig, ...grpcConfig };
+    const txn = await buildActivateWalletKey(txnOrInput, { ...txnOptions, grpcConfig: effectiveGrpc });
+    await signAndFinalize(txn, signer, effectiveGrpc.transactionContext);
+    return this.submitAndWait(txn, wait);
+  }
+
+  /**
+   * Submit a signed `UpdateWalletKeysTXN` and wait for inclusion, or build, sign, and submit one from input.
+   */
+  async updateWalletKeys(txn: UpdateWalletKeysTXN, waitOptions?: SubmitAndWaitOptions): Promise<ConfirmedTransaction>;
+  async updateWalletKeys(
+    input: UpdateWalletKeysInput,
+    signer: KalvoraSigner,
+    options?: StandardTXNOptions & {
+      bindingCredentials?: {
+        readonly addKeys?: readonly DirectKeyBindingCredential[];
+        readonly rotateKeys?: readonly DirectKeyBindingCredential[];
+      };
+      wait?: SubmitAndWaitOptions;
+    }
+  ): Promise<ConfirmedTransaction>;
+  async updateWalletKeys(
+    txnOrInput: UpdateWalletKeysTXN | UpdateWalletKeysInput,
+    signerOrWait?: KalvoraSigner | SubmitAndWaitOptions,
+    options: StandardTXNOptions & {
+      bindingCredentials?: {
+        readonly addKeys?: readonly DirectKeyBindingCredential[];
+        readonly rotateKeys?: readonly DirectKeyBindingCredential[];
+      };
+      wait?: SubmitAndWaitOptions;
+    } = {}
+  ): Promise<ConfirmedTransaction> {
+    if (isMessage(txnOrInput, UpdateWalletKeysTXNSchema)) {
+      return this.submitAndWait(txnOrInput, signerOrWait as SubmitAndWaitOptions | undefined);
+    }
+    if (!signerOrWait || typeof (signerOrWait as KalvoraSigner).sign !== 'function') {
+      throw new Error('updateWalletKeys requires a KalvoraSigner when building from input');
+    }
+    const signer = signerOrWait as KalvoraSigner;
+    const { wait, bindingCredentials, grpcConfig, ...txnOptions } = options;
+    const effectiveGrpc: GRPCConfig = { ...this.grpcConfig, ...grpcConfig };
+    const txn = await buildUpdateWalletKeys(txnOrInput, { ...txnOptions, grpcConfig: effectiveGrpc });
+    await signUpdateWalletKeys(txn, signer, bindingCredentials, effectiveGrpc.transactionContext);
+    return this.submitAndWait(txn, wait);
   }
 }
 

@@ -20,10 +20,11 @@ import {
   type SmartContractEventsSearchRequest,
   type SmartContractEventsSearchResponse
 } from '../../proto/generated/kal_api_pb.js';
-import type { FalconPublicKey } from '../../proto/generated/txn_pb.js';
-import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import type { PublicKeyEntry } from '../../proto/generated/txn_pb.js';
+import { decodeWalletAddress, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import { isCanonicalPqcPublicKey, isSupportedKeyAlgorithm, verifyPqcSignature } from '../shared/crypto/pqc-algorithms.js';
+import { deriveMerkleWalletAddress, isZeroMerkleRoot } from '../shared/crypto/wallet-merkle.js';
 import { bytesEqual, concatBytes, encodeU64BE } from '../shared/utils/byte-utils.js';
-import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 
 export interface AcceptedSmartContractEvent {
   smartContract: string;
@@ -39,17 +40,29 @@ export interface AcceptedSmartContractEvent {
   event: SmartContractEventsResponse;
 }
 
-/** Operator from a trusted validator assignment and its finalized single-key registry binding. */
+/** Operator from a trusted validator assignment and its finalized Multi-PQC registry binding. */
 export interface RegisteredOperator {
   address: string;
-  key: FalconPublicKey;
+  merkleRoot: Uint8Array;
+  keys: readonly PublicKeyEntry[];
 }
 
 export function matchesOperatorAddress(operator: RegisteredOperator): boolean {
   try {
     const raw = decodeWalletAddress(operator.address);
-    return falconVariantFromKey(operator.key.rawPublicKey) === operator.key.variant &&
-      Object.values(WALLET_HASH).some(hash => bytesEqual(deriveFalconAddress(operator.key.rawPublicKey, hash), raw));
+    if (operator.keys.length === 0) return false;
+    if (!(operator.merkleRoot instanceof Uint8Array) || operator.merkleRoot.length !== 32 || isZeroMerkleRoot(operator.merkleRoot)) {
+      return false;
+    }
+    const seen = new Set<number>();
+    for (const entry of operator.keys) {
+      if (!isSupportedKeyAlgorithm(entry.algorithm) || seen.has(entry.algorithm)) return false;
+      if (!isCanonicalPqcPublicKey(entry.algorithm, entry.rawPublicKey)) return false;
+      seen.add(entry.algorithm);
+    }
+    return Object.values(WALLET_HASH).some(hash =>
+      bytesEqual(deriveMerkleWalletAddress(operator.merkleRoot, hash), raw)
+    );
   } catch {
     return false;
   }
@@ -64,12 +77,15 @@ export function verifyOperatorResponse(
   if (!signer?.walletAddress || !matchesOperatorAddress(operator) || !bytesEqual(signer.walletAddress, decodeWalletAddress(operator.address)) ||
       signer.single.length || signer.multi || signer.governanceAuth !== undefined ||
       signer.smartContractAuth !== undefined || signer.parentContract !== undefined || signer.witnesses.length) return false;
+  if (!isSupportedKeyAlgorithm(response.signatureAlgorithm)) return false;
+  const keyEntry = operator.keys.find(entry => entry.algorithm === response.signatureAlgorithm);
+  if (!keyEntry) return false;
   const schema = response.$typeName === 'kal_api.ContractResponse' ? ContractResponseSchema
     : response.$typeName === 'kal_api.SmartContractEventsResponse' ? SmartContractEventsResponseSchema
       : SmartContractEventsSearchResponseSchema;
   const unsigned = clone(schema, response);
   unsigned.signature = new Uint8Array();
-  return verifyFalconSignature(operator.key.rawPublicKey, toBinary(schema, unsigned), response.signature);
+  return verifyPqcSignature(keyEntry.algorithm, keyEntry.rawPublicKey, toBinary(schema, unsigned), response.signature);
 }
 
 export function verifySmartContractEventSignature(event: SmartContractEventsResponse, operator: RegisteredOperator): boolean {

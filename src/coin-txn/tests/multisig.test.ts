@@ -140,7 +140,10 @@ describe('detached native policy wallet Coin approvals', () => {
         const address = bs58.encode(walletAddress);
         if(address===created.address) return registered ? { policyHash:1,identity:{ case:'policy',value:created.policy } } : {};
         const key = members.get(address)!;
-        return { identity:{ case:'falcon',value:{ rawPublicKey:key.rawPublicKey,variant:key.variant } } };
+        return {
+          keys: [{ algorithm: key.variant, rawPublicKey: key.rawPublicKey }],
+          identity: { case: 'falcon', value: { rawPublicKey: key.rawPublicKey, variant: key.variant } }
+        };
       },
       nonce:({ walletAddress })=>{ expect(bs58.encode(walletAddress)).toBe(created.address); return { nonce:8n }; },
       getTokenFeeInfo: request => {

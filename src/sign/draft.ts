@@ -1,17 +1,41 @@
 import { clone, create, isMessage, toBinary, type Message } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 
-import { CoinTXNSchema, WalletPolicySchema, WalletRegistrationSchema, WalletWitnessSchema, type BaseTXN, type WalletHash, type WalletPolicy } from '../../proto/generated/txn_pb.js';
+import {
+  CoinTXNSchema,
+  WalletPolicySchema,
+  WalletRegistrationSchema,
+  WalletWitnessSchema,
+  type BaseTXN,
+  type WalletHash,
+  type WalletPolicy
+} from '../../proto/generated/txn_pb.js';
 import { deserializeTransaction, getSchemaForTypeName, serializeTransaction, type SerializedTransaction } from '../adapter/serialization.js';
 import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
-import { deriveFalconAddress, falconVariantFromKey } from '../shared/crypto/falcon-address.js';
+import { deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import {
+  isCanonicalPqcPublicKey,
+  isSupportedKeyAlgorithm,
+  KEY_ALGORITHM,
+  pqcAlgorithmName,
+  pqcSignatureSize,
+  type SupportedKeyAlgorithm,
+  verifyPqcSignature
+} from '../shared/crypto/pqc-algorithms.js';
+import { deriveMerkleWalletAddress, verifyWalletMerkleProof } from '../shared/crypto/wallet-merkle.js';
 import { bytesEqual, bytesToHex, hexToBytes } from '../shared/utils/byte-utils.js';
-import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 import { selectMultisigWitnessSlots, singletonPolicyClasses } from '../wallet-registration/class-policy.js';
 import { derivePolicyAddress, policyAuthorization } from '../wallet-registration/policy.js';
 
 import type { TransactionContext } from './context.js';
-import { countersignTransaction, finalizeTransactionHash, getTransactionSigningBytes, governanceCoinAuthority, singleProof } from './finalize.js';
+import {
+  countersignTransaction,
+  finalizeTransactionHash,
+  getTransactionSigningBytes,
+  governanceCoinAuthority,
+  resolveSignerAlgorithm,
+  singleProof
+} from './finalize.js';
 import { assertAuthenticationBudget } from './resources.js';
 import type { KalvoraSigner } from './signer.js';
 
@@ -28,7 +52,9 @@ export interface DetachedTransactionProof extends DraftProofTarget {
   authorizerAddress: string;
   publicKey: string;
   walletHash: WalletHash;
-  /** Hexadecimal padded Falcon proof over the entire canonical transaction. */
+  /** KeyAlgorithm (1..9) used by this proof. */
+  algorithm?: SupportedKeyAlgorithm;
+  /** Hexadecimal detached PQC proof over the entire canonical transaction. */
   signature: string;
 }
 export interface SigningDraftSnapshot {
@@ -86,10 +112,21 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
   for (const policy of options.policies ?? []) addPolicy(policy);
   if (registration) {
     if (registration.identity.case === 'policy') addPolicy({ policy: registration.identity.value, walletHash: registration.walletHash });
-    else if (registration.identity.case === 'falcon') {
-      const { rawPublicKey, variant } = registration.identity.value;
-      if (!base.publicKey.walletAddress || variant !== falconVariantFromKey(rawPublicKey) ||
-          !bytesEqual(deriveFalconAddress(rawPublicKey, registration.walletHash), base.publicKey.walletAddress)) throw new Error('Invalid registration identity');
+    else if (registration.identity.case === 'multiPqc') {
+      const { merkleRoot, initialKey, leafSalt, leafIndex, merkleProof } = registration.identity.value;
+      if (!base.publicKey.walletAddress || !initialKey || !isSupportedKeyAlgorithm(initialKey.algorithm) ||
+          base.signatureAlgorithm !== initialKey.algorithm ||
+          !verifyWalletMerkleProof({
+            algorithm: initialKey.algorithm,
+            rawPublicKey: initialKey.rawPublicKey,
+            leafSalt,
+            leafIndex,
+            merkleProof,
+            expectedRoot: merkleRoot
+          }) ||
+          !bytesEqual(deriveMerkleWalletAddress(merkleRoot, registration.walletHash), base.publicKey.walletAddress)) {
+        throw new Error('Invalid registration identity');
+      }
     } else throw new Error('Missing registration identity');
   }
   const proofs: DetachedTransactionProof[] = [];
@@ -123,7 +160,8 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
     if (descriptor ? !Number.isInteger(memberSlot) : memberSlot !== undefined) throw new Error('Invalid policy member slot');
     const address = descriptor && memberSlot !== undefined ? descriptor.policy.members[memberSlot]?.walletAddress : key.walletAddress;
     if (!address) throw new Error('Unknown policy member slot');
-    return { address, authorizerAddress };
+    const slotAlgorithm = coin ? coin.auth?.signatureAlgorithm[inputSlot ?? 0] : base?.signatureAlgorithm;
+    return { address, authorizerAddress, descriptor, slotAlgorithm };
   }
   function assemble(): T {
     const result = copyPrepared();
@@ -163,34 +201,110 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
     signingBytes,
     async sign(target, signer) {
       const { memberSlot, inputSlot } = target;
-      const { authorizerAddress, address } = resolve(target);
+      const { authorizerAddress, address, descriptor, slotAlgorithm } = resolve(target);
       assertExpiryPossible(target);
-      const raw = signer.rawPublicKey?.slice() ?? decodeFalconPublicKey(signer.publicKey);
-      const walletHash = signer.walletHash ?? selectedWalletHash(raw, bs58.encode(address));
+      const algorithm = resolveSignerAlgorithm(signer);
+      if (!descriptor && slotAlgorithm !== undefined && slotAlgorithm !== KEY_ALGORITHM.UNSPECIFIED && slotAlgorithm !== algorithm) {
+        throw new Error('Signer KeyAlgorithm does not match draft transaction slot');
+      }
+      const raw = signer.rawPublicKey?.slice()
+        ?? (signer.publicKey.length >= 2400 ? decodeFalconPublicKey(signer.publicKey) : bs58.decode(signer.publicKey));
+      if (!isCanonicalPqcPublicKey(algorithm, raw)) {
+        throw new Error(`Signer public key is not canonical for ${pqcAlgorithmName(algorithm)}`);
+      }
+      const walletHash = signer.walletHash
+        ?? (signer.algorithm === undefined ? selectedWalletHash(raw, bs58.encode(address)) : WALLET_HASH.BLAKE3_256);
       const signature = await singleProof(signer, address, signingBytes(), base.chainId, true);
-      return { authorizerAddress, publicKey: bs58.encode(raw), walletHash, signature: bytesToHex(signature),
-        ...(memberSlot !== undefined && { memberSlot }), ...(inputSlot !== undefined && { inputSlot }) };
+      return {
+        authorizerAddress,
+        publicKey: bs58.encode(raw),
+        walletHash,
+        algorithm,
+        signature: bytesToHex(signature),
+        ...(memberSlot !== undefined && { memberSlot }),
+        ...(inputSlot !== undefined && { inputSlot })
+      };
     },
-    attach({ authorizerAddress: claimedAddress, publicKey, walletHash, signature, memberSlot, inputSlot }) {
+    attach({ authorizerAddress: claimedAddress, publicKey, walletHash, algorithm: claimedAlgo, signature, memberSlot, inputSlot }) {
       if (proofs.length >= 64) throw new Error('Too many detached proofs');
-      const proof = { authorizerAddress: claimedAddress, publicKey, walletHash, signature,
-        ...(memberSlot !== undefined && { memberSlot }), ...(inputSlot !== undefined && { inputSlot }) };
-      const { authorizerAddress, address } = resolve(proof);
+      const proof: DetachedTransactionProof = {
+        authorizerAddress: claimedAddress,
+        publicKey,
+        walletHash,
+        ...(claimedAlgo !== undefined && { algorithm: claimedAlgo }),
+        signature,
+        ...(memberSlot !== undefined && { memberSlot }),
+        ...(inputSlot !== undefined && { inputSlot })
+      };
+      const { authorizerAddress, address, descriptor, slotAlgorithm } = resolve(proof);
       assertExpiryPossible(proof);
       if (proof.authorizerAddress !== authorizerAddress) throw new Error('Detached proof has the wrong authorizer address');
       if (proofs.some(p => p.memberSlot === proof.memberSlot && p.inputSlot === proof.inputSlot)) throw new Error('Duplicate detached proof slot');
-      const raw = decodeFalconPublicKey(proof.publicKey);
-      if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) throw new Error('Detached key does not match its member or owner address');
+
+      if (claimedAlgo !== undefined && !isSupportedKeyAlgorithm(claimedAlgo)) {
+        throw new Error(`Unsupported detached proof KeyAlgorithm: ${String(claimedAlgo)}`);
+      }
+      if (!descriptor && slotAlgorithm !== undefined && slotAlgorithm !== KEY_ALGORITHM.UNSPECIFIED &&
+          claimedAlgo !== undefined && claimedAlgo !== slotAlgorithm) {
+        throw new Error('Detached proof KeyAlgorithm does not match draft transaction slot');
+      }
+
+      const resolvedAlgo: SupportedKeyAlgorithm | undefined = claimedAlgo ?? (
+        !descriptor && slotAlgorithm !== undefined && slotAlgorithm !== KEY_ALGORITHM.UNSPECIFIED
+          ? (slotAlgorithm as SupportedKeyAlgorithm)
+          : undefined
+      );
+
+      let raw: Uint8Array;
+      let verifyAlgo: SupportedKeyAlgorithm;
+      if (resolvedAlgo === undefined) {
+        raw = decodeFalconPublicKey(proof.publicKey);
+        verifyAlgo = falconVariantFromKey(raw) as SupportedKeyAlgorithm;
+        if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
+          throw new Error('Detached key does not match its member or owner address');
+        }
+      } else {
+        verifyAlgo = resolvedAlgo;
+        raw = bs58.decode(proof.publicKey);
+        if (!isCanonicalPqcPublicKey(verifyAlgo, raw)) {
+          throw new Error(`Detached public key is not canonical for ${pqcAlgorithmName(verifyAlgo)}`);
+        }
+        if (descriptor) {
+          if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
+            throw new Error('Detached key does not match its member or owner address');
+          }
+        } else if (registration?.identity.case === 'multiPqc') {
+          const initialKey = registration.identity.value.initialKey;
+          if (!initialKey || verifyAlgo !== initialKey.algorithm || !bytesEqual(raw, initialKey.rawPublicKey)) {
+            throw new Error('Detached key does not match multiPqc registration initialKey');
+          }
+        } else if (claimedAlgo === undefined && (verifyAlgo === KEY_ALGORITHM.FN_DSA_512 || verifyAlgo === KEY_ALGORITHM.FN_DSA_1024)) {
+          if (!bytesEqual(deriveFalconAddress(raw, proof.walletHash), address)) {
+            throw new Error('Detached key does not match its member or owner address');
+          }
+        }
+      }
+
       if (proof.memberSlot !== undefined && proofs.some(p => p.inputSlot === proof.inputSlot && p.publicKey === proof.publicKey)) {
         throw new Error('Policy members must control distinct Falcon keys');
       }
-      if (typeof proof.signature !== 'string' || !/^(?:[0-9a-f]{1332}|[0-9a-f]{2560})$/u.test(proof.signature) ||
-          !verifyFalconSignature(raw, signingBytes(), hexToBytes(proof.signature))) throw new Error('Invalid detached Falcon signature');
+
+      const expectedHexLength = pqcSignatureSize(verifyAlgo) * 2;
+      if (typeof proof.signature !== 'string' || proof.signature.length !== expectedHexLength ||
+          !/^[0-9a-f]+$/iu.test(proof.signature) ||
+          !verifyPqcSignature(verifyAlgo, raw, signingBytes(), hexToBytes(proof.signature))) {
+        throw new Error(verifyAlgo === KEY_ALGORITHM.FN_DSA_512 || verifyAlgo === KEY_ALGORITHM.FN_DSA_1024
+          ? 'Invalid detached Falcon signature'
+          : `Invalid detached ${pqcAlgorithmName(verifyAlgo)} signature`);
+      }
       proofs.push(proof);
     },
-    export: () => ({ version: 1, transaction: serializeTransaction(prepared),
+    export: () => ({
+      version: 1,
+      transaction: serializeTransaction(prepared),
       policies: [...policies.values()].map(p => ({ policy: serializeTransaction(p.policy), walletHash: p.walletHash })),
-      proofs: proofs.map(p => ({ ...p })) }),
+      proofs: proofs.map(p => ({ ...p }))
+    }),
     finalize: () => finalizeTransactionHash(assemble(), context),
     finalizeSponsored: (sponsor, nonce) => countersignTransaction(assemble(), sponsor, nonce, context)
   };

@@ -222,8 +222,8 @@ describe('ValidatorRegistration', () => {
     await expect(buildValidatorHeartbeatTXN(HB_INPUT, { ...OPTIONS, memo: 'é'.repeat(33) })).rejects.toThrow('64 bytes');
     await expect(buildValidatorHeartbeatTXN(HB_INPUT, { ...OPTIONS, interfaceFee: '0' })).rejects.toThrow('interface fee');
     const txn = await createValidatorHeartbeatTXN(HB_INPUT, operator, { ...OPTIONS, memo: 'é'.repeat(32) });
-    expect(toBinary(ValidatorHeartbeatSchema, txn).length).toBeLessThanOrEqual(4096);
-    txn.base!.signature = new Uint8Array(4100);
+    expect(toBinary(ValidatorHeartbeatSchema, txn).length).toBeLessThanOrEqual(64 * 1024);
+    txn.base!.signature = new Uint8Array(64 * 1024 + 1);
     await expect(sendValidatorHeartbeatTXN(txn)).rejects.toThrow('signed size');
   });
 

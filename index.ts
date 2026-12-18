@@ -131,27 +131,52 @@ export {
   type DraftProofTarget,
   type DetachedTransactionProof,
   signAndFinalize,
+  signUpdateWalletKeys,
   signWithKey,
   signCoinTXN,
   signCoinTXNWithKeys,
   getTransactionSigningBytes,
   getSponsorSigningBytes,
   countersignTransaction,
+  sponsorTransaction,
+  resolveSignerAlgorithm,
   type TransactionSigner,
   type PolicySigner,
   finalizeTransactionHash,
   type KalvoraSigner,
   type CoinTXNKeyPair
 } from './src/sign/index.js';
-export type { ProofLayout, SignerProofLayout } from './src/shared/fee-calculators/proof-layout.js';
+export {
+  signedFeeTemplate,
+  type ProofLayout,
+  type SignerProofLayout
+} from './src/shared/fee-calculators/proof-layout.js';
 
-export { configureTransactionContext, assertTransactionContext, supportsMultisigExpiry, type TransactionContext } from './src/sign/context.js';
+export {
+  configureTransactionContext,
+  assertTransactionContext,
+  transactionContextFields,
+  supportsMultisigExpiry,
+  type TransactionContext
+} from './src/sign/context.js';
 export { assertTransactionTimeBounds, assertTransactionTimeWindow, type TransactionTimeOptions, type TransactionTimestamp } from './src/shared/tx/expiry.js';
 export { deriveChainId, type ChainName } from './src/shared/network/chain-id.js';
 export type { SigningKey } from './src/sign/builder.js';
-export { assertAuthenticationBudget } from './src/sign/resources.js';
+export {
+  assertAuthenticationBudget,
+  assertRegisteredSubmission,
+  allowsFeePayer,
+  MAX_AUTH_BYTES,
+  MAX_CPU_VERIFICATION_WEIGHT,
+  MAX_VERIFICATIONS,
+  MAX_VERIFICATION_BYTES,
+  MAX_COIN_SLOTS
+} from './src/sign/resources.js';
 export { pinNetwork } from './src/client/networks.js';
+export * from './src/shared/crypto/pqc-algorithms.js';
+export * from './src/shared/crypto/wallet-merkle.js';
 export * from './src/wallet-creation/falcon.js';
+export * from './src/wallet-creation/pqc.js';
 export * from './src/wallet-registration/index.js';
 
 // ============================================================================
@@ -323,9 +348,16 @@ export * from './src/validator-ops/index.js';
 // ============================================================================
 
 export {
+  buildBaseFeeRequest,
   createTransactionClient,
+  createValidatorAPIClient,
   submitTransaction,
-  type AnyKalvoraTransaction
+  type AnyKalvoraTransaction,
+  type BaseFeeRequestOptions,
+  type RetiredAlgorithmsInfo,
+  type TransactionClient,
+  type ValidatorAPIClient,
+  type WalletByPublicKeyInfo
 } from './src/grpc/index.js';
 
 export { createClient as createGrpcClient } from './src/grpc/client-factory.js';
@@ -491,12 +523,28 @@ export {
   LANGUAGE,
   PROPOSAL_PERIOD,
   ProposalType,
-  VARIABLE_TYPE
+  VARIABLE_TYPE,
+  KeyAlgorithm,
+  KeyAlgorithmSchema,
+  WalletHash,
+  WalletHashSchema,
+  PublicKeyEntrySchema,
+  DirectKeyBindingSchema,
+  MultiKeyRegistrationSchema,
+  WalletRegistrationSchema,
+  ActivateWalletKeyTXNSchema,
+  UpdateWalletKeysTXNSchema
 } from './proto/generated/txn_pb.js';
 
 export type {
   BaseTXN,
   PublicKey,
+  PublicKeyEntry,
+  DirectKeyBinding,
+  MultiKeyRegistration,
+  WalletRegistration,
+  ActivateWalletKeyTXN,
+  UpdateWalletKeysTXN,
   CoinTXN,
   MintTXN,
   ItemizedMintTXN,

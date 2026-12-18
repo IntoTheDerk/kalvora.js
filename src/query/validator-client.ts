@@ -28,7 +28,7 @@ import { create, toBinary } from '@bufbuild/protobuf';
 import type { Client } from '@connectrpc/connect';
 
 import { TimestampSchema } from '../../proto/generated/google/protobuf/timestamp_pb.js';
-import { type PublicKey, type Validator } from '../../proto/generated/txn_pb.js';
+import { type KeyAlgorithm, type PublicKey, type Validator } from '../../proto/generated/txn_pb.js';
 import {
   BalanceRequestSchema,
   CheckpointInfoRequestSchema,
@@ -37,6 +37,7 @@ import {
   ValidatorSyncRequestSchema
 } from '../../proto/generated/validator_pb.js';
 import { createClient } from '../grpc/client-factory.js';
+import { isSupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import { signerPublicKey } from '../shared/tx/base.js';
 import { requireContractId, toTimestampInit } from '../shared/tx/standard.js';
 import { bytesToHex } from '../shared/utils/byte-utils.js';
@@ -117,9 +118,12 @@ export class ValidatorQueryClient {
    * @throws KalvoraRpcError `PERMISSION_DENIED` on clean-genesis validators
    */
   async getCheckpointInfo(signer: KalvoraSigner, now: Date = new Date()): Promise<CheckpointInfo> {
+    const algo = (signer as { algorithm?: number; variant?: number }).algorithm
+      ?? (signer as { variant?: number }).variant;
     const request = create(CheckpointInfoRequestSchema, {
       publicKey: signerPublicKey(signer.walletAddress ?? signer.publicKey),
-      timestamp: create(TimestampSchema, toTimestampInit(now, 'now'))
+      timestamp: create(TimestampSchema, toTimestampInit(now, 'now')),
+      ...(isSupportedKeyAlgorithm(algo) ? { signatureAlgorithm: algo as unknown as KeyAlgorithm } : {})
     });
     request.signature = await signer.sign(toBinary(CheckpointInfoRequestSchema, request));
     const response = await this.raw.getCheckpointInfo(request);
@@ -143,8 +147,11 @@ export class ValidatorQueryClient {
    * `UNIMPLEMENTED`; call a validator directly.
    */
   async syncValidatorList(signer: KalvoraSigner): Promise<Validator[]> {
+    const algo = (signer as { algorithm?: number; variant?: number }).algorithm
+      ?? (signer as { variant?: number }).variant;
     const request = create(ValidatorSyncRequestSchema, {
-      publicKey: signerPublicKey(signer.walletAddress ?? signer.publicKey)
+      publicKey: signerPublicKey(signer.walletAddress ?? signer.publicKey),
+      ...(isSupportedKeyAlgorithm(algo) ? { signatureAlgorithm: algo as unknown as KeyAlgorithm } : {})
     });
     request.signature = await signer.sign(toBinary(ValidatorSyncRequestSchema, request));
     const response = await this.raw.syncValidatorList(request);

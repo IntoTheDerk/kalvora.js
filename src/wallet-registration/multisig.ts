@@ -3,7 +3,7 @@ import bs58 from 'bs58';
 
 import { WalletPolicySchema, WalletRegistrationSchema } from '../../proto/generated/txn_pb.js';
 import { decodeFalconPublicKey } from '../adapter/signing-account.js';
-import { decodeWalletAddress, deriveFalconAddress, WALLET_HASH } from '../shared/crypto/falcon-address.js';
+import { decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH } from '../shared/crypto/falcon-address.js';
 import { buildStandardBaseTXN } from '../shared/tx/base.js';
 import { assertTransactionTimeWindow, multisigTransactionTimes, type MultisigTimeTerms } from '../shared/tx/expiry.js';
 import { parseUint256 } from '../shared/tx/standard.js';
@@ -163,6 +163,7 @@ export async function assembleMultisigRegistration(
     return {
       slot, signer: {
         publicKey: member.publicKey, rawPublicKey: member.rawPublicKey, walletHash,
+        variant: falconVariantFromKey(member.rawPublicKey),
         walletAddress: bs58.encode(member.address), sign: async () => signature
       }
     };

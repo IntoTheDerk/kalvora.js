@@ -67,6 +67,8 @@ describe('trusted V1 transaction context', () => {
     expect(transactionContextFields('GovernanceVote').intendedType).toBe(TRANSACTION_TYPE.VOTE_TYPE);
     expect(transactionContextFields('ValidatorRegistration').intendedType).toBe(TRANSACTION_TYPE.VALIDATOR_REGISTRATION_TYPE);
     expect(transactionContextFields('ValidatorHeartbeat').intendedType).toBe(TRANSACTION_TYPE.VALIDATOR_HEARTBEAT_TYPE);
+    expect(transactionContextFields('ActivateWalletKeyTXN').intendedType).toBe(TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE);
+    expect(transactionContextFields('UpdateWalletKeysTXN').intendedType).toBe(TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE);
     const proposal = transactionContextFields('ProposalResult');
     expect(proposal.intendedType).toBe(TRANSACTION_TYPE.PROPOSAL_RESULT_TYPE);
     expect(new TextDecoder().decode(proposal.signatureDomain)).toBe('KAL_PROPOSAL_RESULT_V1');

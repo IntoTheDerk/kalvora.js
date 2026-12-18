@@ -83,6 +83,39 @@ describe('package root exports', () => {
     expect(legacy).toEqual([]);
   });
 
+  it('exposes Multi-PQC Milestone 1 crypto, wallet, builder, signing, and RPC exports', () => {
+    expect(sdk.KeyAlgorithm.FN_DSA_512).toBe(1);
+    expect(sdk.KeyAlgorithm.SLH_DSA_SHA2_256S).toBe(9);
+    expect(sdk.TRANSACTION_TYPE.REGISTER_WALLET_TYPE).toBe(25);
+    expect(sdk.TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE).toBe(26);
+    expect(sdk.TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE).toBe(27);
+    expect(sdk.proto.txn).toHaveProperty('ActivateWalletKeyTXNSchema');
+    expect(sdk.proto.txn).toHaveProperty('UpdateWalletKeysTXNSchema');
+    expect(sdk.proto.txn).toHaveProperty('KeyAlgorithmSchema');
+
+    for (const name of [
+      'KEY_ALGORITHM', 'SUPPORTED_KEY_ALGORITHMS', 'PQC_ALGORITHM_SPEC',
+      'isSupportedKeyAlgorithm', 'pqcAlgorithmName', 'pqcPublicKeySize',
+      'pqcSecretKeySize', 'pqcSignatureSize', 'pqcCpuWeight', 'pqcSeedSize',
+      'isCanonicalPqcPublicKey', 'isCanonicalPqcSecretKey', 'isCanonicalPqcSignature',
+      'keygenPqc', 'getPqcPublicKey', 'signPqc', 'verifyPqcSignature',
+      'buildWalletMerkleTree', 'verifyWalletMerkleProof', 'deriveMerkleWalletAddress',
+      'deriveSingleKeyMerkleRoot', 'deriveSingleKeyMerkleAddress',
+      'computeDirectKeyBindingDigest', 'signDirectKeyBinding', 'verifyDirectKeyBinding',
+      'MULTI_PQC_HD_V1', 'derivePqcAccountMaterial', 'PqcKey', 'PqcWallet',
+      'buildWalletRegistration', 'buildActivateWalletKey', 'buildUpdateWalletKeys',
+      'createSignedDirectKeyBinding', 'signUpdateWalletKeys', 'sponsorTransaction',
+      'resolveSignerAlgorithm', 'assertAuthenticationBudget', 'assertRegisteredSubmission',
+      'allowsFeePayer', 'signedFeeTemplate', 'transactionContextFields',
+      'isMultiPqcWallet', 'getMultiPqcSigningWallet', 'buildBaseFeeRequest',
+      'KeyAlgorithmSchema', 'PublicKeyEntrySchema', 'DirectKeyBindingSchema',
+      'MultiKeyRegistrationSchema', 'WalletRegistrationSchema',
+      'ActivateWalletKeyTXNSchema', 'UpdateWalletKeysTXNSchema'
+    ]) {
+      expect(exported[name], name).toBeDefined();
+    }
+  });
+
   it('keeps VERSION in sync with package.json', () => {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
     expect(sdk.VERSION).toBe(pkg.version);

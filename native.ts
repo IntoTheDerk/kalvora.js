@@ -32,10 +32,69 @@ export { applyProposalStageFee } from './src/proposal/shape.js';
 export { buildVoteTXN, type BuildVoteTXNOptions } from './src/vote/transaction.js';
 export {
   ProposalType,
+  KeyAlgorithm,
+  WalletHash,
   type GovernanceProposal,
   type GovernanceVote,
-  type InstrumentContract
+  type InstrumentContract,
+  type WalletRegistration,
+  type ActivateWalletKeyTXN,
+  type UpdateWalletKeysTXN,
+  type MultiKeyRegistration,
+  type DirectKeyBinding,
+  type PublicKeyEntry
 } from './proto/generated/txn_pb.js';
+
+export {
+  buildWalletRegistration,
+  buildActivateWalletKey,
+  buildUpdateWalletKeys,
+  createSignedDirectKeyBinding,
+  type WalletRegistrationInput,
+  type ActivateWalletKeyInput,
+  type UpdateWalletKeysInput,
+  type DirectKeyBindingTarget,
+  type DirectKeyBindingCredential,
+  type DirectKeyBindingInput
+} from './src/wallet-registration/index.js';
+
+export {
+  configureTransactionContext,
+  assertTransactionContext,
+  transactionContextFields,
+  type TransactionContext
+} from './src/sign/context.js';
+export {
+  signAndFinalize,
+  signUpdateWalletKeys,
+  countersignTransaction,
+  sponsorTransaction,
+  getTransactionSigningBytes,
+  getSponsorSigningBytes,
+  finalizeTransactionHash,
+  signCoinTXN,
+  resolveSignerAlgorithm,
+  type TransactionSigner
+} from './src/sign/finalize.js';
+export type { KalvoraSigner } from './src/sign/signer.js';
+export {
+  createSigningDraft,
+  importSigningDraft,
+  type SigningDraft,
+  type SigningDraftSnapshot,
+  type DraftProofTarget,
+  type DetachedTransactionProof
+} from './src/sign/draft.js';
+export {
+  assertAuthenticationBudget,
+  assertRegisteredSubmission,
+  allowsFeePayer
+} from './src/sign/resources.js';
+export {
+  signedFeeTemplate,
+  type ProofLayout,
+  type SignerProofLayout
+} from './src/shared/fee-calculators/proof-layout.js';
 
 export {
   serializeTransaction,

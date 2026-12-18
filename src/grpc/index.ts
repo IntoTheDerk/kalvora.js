@@ -12,9 +12,20 @@ import { createTransactionClient, submitTransaction } from './transaction/transa
  */
 
 // Re-export main functions
-export { createValidatorAPIClient } from './api/validator-api-client.js';
-export { createTransactionClient, submitTransaction } from './transaction/transaction-client.js';
-export type { AnyKalvoraTransaction } from './transaction/transaction-client.js';
+export {
+  buildBaseFeeRequest,
+  createValidatorAPIClient,
+  type BaseFeeRequestOptions,
+  type RetiredAlgorithmsInfo,
+  type ValidatorAPIClient,
+  type WalletByPublicKeyInfo
+} from './api/validator-api-client.js';
+export {
+  createTransactionClient,
+  submitTransaction,
+  type AnyKalvoraTransaction,
+  type TransactionClient
+} from './transaction/transaction-client.js';
 
 export default {
   createValidatorAPIClient,

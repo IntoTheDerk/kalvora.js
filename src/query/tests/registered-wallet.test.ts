@@ -4,14 +4,16 @@ import bs58 from 'bs58';
 import { describe, expect, it, vi } from 'vitest';
 
 import { APIService, ContractResponseSchema, SmartContractEventsResponseSchema, SmartContractEventsSearchRequestSchema, SmartContractEventsSearchResponseSchema } from '../../../proto/generated/kal_api_pb.js';
-import { FalconPublicKeySchema, GovernanceChildDisposition, TXNService, TRANSACTION_TYPE, WalletRegistrationSchema, TXN_STATUS } from '../../../proto/generated/txn_pb.js';
+import { GovernanceChildDisposition, type KeyAlgorithm, TXNService, TRANSACTION_TYPE, TXN_STATUS } from '../../../proto/generated/txn_pb.js';
 import { BlockSchema, ValidatorService } from '../../../proto/generated/validator_pb.js';
 import { createValidatorAPIClient } from '../../grpc/api/validator-api-client.js';
 import { submitTransaction } from '../../grpc/transaction/transaction-client.js';
+import { KEY_ALGORITHM } from '../../shared/crypto/pqc-algorithms.js';
+import { deriveChainId } from '../../shared/network/chain-id.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { bytesToHex } from '../../shared/utils/byte-utils.js';
 import { signAndFinalize } from '../../sign/finalize.js';
-import { FalconWallet } from '../../wallet-creation/falcon.js';
+import { PqcKey, PqcWallet } from '../../wallet-creation/pqc.js';
 import { buildWalletRegistration } from '../../wallet-registration/index.js';
 import { createQueryClient } from '../api-client.js';
 import { listBlockTransactions, listGovernanceChildOutcomes } from '../decoders.js';
@@ -69,26 +71,50 @@ describe('registered wallet RPCs', () => {
     expect(bytesToHex(eventSearchRequestDigest(request))).toBe('4ee8816725e741fb12be00409ad574ade87707145d04f9ca33a8a75b8721d5eb');
   });
 
-  it('binds a returned contract and pushed event to the expected operator', async () => {
-    const signer = FalconWallet.generate({ networkName: 'kal_main', genesisHash: hex });
-    const key = create(FalconPublicKeySchema, { variant: signer.variant, rawPublicKey: signer.rawPublicKey });
-    const publicKey = { walletAddress: bs58.decode(signer.walletAddress) };
-    const transport = createRouterTransport(({ service }) => {
-      service(APIService, { getSigningWallet: () => ({ identity: { case: 'falcon', value: key } }), contract: async req => {
-        const response = create(ContractResponseSchema, { contract: { contractId: req.contractId }, publicKey });
-        response.signature = await signer.sign(toBinary(ContractResponseSchema, response));
-        return response;
-      } });
+  it('binds a returned contract and pushed event to the expected multi-PQC operator', async () => {
+    const wallet = PqcWallet.generate({
+      algorithms: [KEY_ALGORITHM.FN_DSA_512, KEY_ALGORITHM.ML_DSA_65],
+      networkName: 'kal_main',
+      genesisHash: hex
     });
-    const transactionContext = { chainId: signer.chainId };
+    const mlKey = wallet.getKey(KEY_ALGORITHM.ML_DSA_65);
+    const keys = wallet.keys.map(k => ({ algorithm: k.algorithm as KeyAlgorithm, rawPublicKey: k.rawPublicKey }));
+    const publicKey = { walletAddress: bs58.decode(wallet.walletAddress) };
+    const transport = createRouterTransport(({ service }) => {
+      service(APIService, {
+        getSigningWallet: () => ({ merkleRoot: wallet.merkleRoot, keys }),
+        contract: async req => {
+          const response = create(ContractResponseSchema, {
+            contract: { contractId: req.contractId },
+            publicKey,
+            signatureAlgorithm: mlKey.algorithm as KeyAlgorithm
+          });
+          response.signature = await mlKey.sign(toBinary(ContractResponseSchema, response));
+          return response;
+        }
+      });
+    });
+    const transactionContext = { chainId: deriveChainId('kal_main', hex) };
     await expect(createQueryClient({ transport, transactionContext }).getContract(KALVORA_NATIVE_TOKEN)).rejects.toThrow(/trusted operator/);
-    const query = createQueryClient({ transport, transactionContext, trustedOperatorAddress: signer.walletAddress });
+    const query = createQueryClient({ transport, transactionContext, trustedOperatorAddress: wallet.walletAddress });
     expect((await query.getContract(KALVORA_NATIVE_TOKEN)).operatorVerified).toBe(true);
-    const event = create(SmartContractEventsResponseSchema, { publicKey, eventData: ['test'] });
-    event.signature = await signer.sign(toBinary(SmartContractEventsResponseSchema, event));
-    const operator = await query.resolveOperator(signer.walletAddress);
+    const event = create(SmartContractEventsResponseSchema, {
+      publicKey,
+      eventData: ['test'],
+      signatureAlgorithm: mlKey.algorithm as KeyAlgorithm
+    });
+    event.signature = await mlKey.sign(toBinary(SmartContractEventsResponseSchema, event));
+    const operator = await query.resolveOperator(wallet.walletAddress);
     expect(acceptSmartContractEvent(event, operator).eventData).toEqual(['test']);
     expect(() => acceptSmartContractEvent(event, { ...operator, address: bs58.encode(hash) })).toThrow(/signature/);
+    // Wrong signatureAlgorithm fails verification even when another key exists on the wallet
+    const wrongAlgo = create(SmartContractEventsResponseSchema, {
+      publicKey,
+      eventData: ['test'],
+      signatureAlgorithm: KEY_ALGORITHM.FN_DSA_512 as KeyAlgorithm,
+      signature: event.signature
+    });
+    expect(() => acceptSmartContractEvent(wrongAlgo, operator)).toThrow(/signature/);
   });
   it('routes registration and distinguishes an empty registry response from an RPC error', async () => {
     const wide = new Uint8Array(1126).fill(0x80);
@@ -101,10 +127,11 @@ describe('registered wallet RPCs', () => {
         return {};
       } });
     });
-    const signer = FalconWallet.generate({ networkName: 'kal_main', genesisHash: hex });
-    const grpcConfig = { transport, transactionContext: { chainId: signer.chainId } };
-    const reg = await buildWalletRegistration(signer, { grpcConfig, nonce: 1, feeAmountParts: '500' });
-    await signAndFinalize(reg, signer);
+    const signer = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024, networkName: 'kal_main' });
+    const transactionContext = { chainId: deriveChainId('kal_main', hex) };
+    const grpcConfig = { transport, transactionContext };
+    const reg = await buildWalletRegistration(signer.toRegistrationInput(), { grpcConfig, nonce: 1, feeAmountParts: '500' });
+    await signAndFinalize(reg, signer, transactionContext);
     expect(await submitTransaction(reg, grpcConfig)).toBe(bytesToHex(reg.base!.hash!));
     expect(submitted).toBe(true);
     const query = createQueryClient({ transport });
@@ -143,18 +170,19 @@ describe('registered wallet RPCs', () => {
   });
 
   it('verifies the signed search around stored events, the request digest, and each opaque cursor', async () => {
-    const signer = FalconWallet.generate({ networkName: 'kal_main', genesisHash: hex });
-    const key = create(FalconPublicKeySchema, { variant: signer.variant, rawPublicKey: signer.rawPublicKey });
+    const signer = PqcKey.generate({ algorithm: KEY_ALGORITHM.ML_DSA_44, networkName: 'kal_main' });
+    const keys = [{ algorithm: signer.algorithm as KeyAlgorithm, rawPublicKey: signer.rawPublicKey }];
     let corruptDigest = false;
     let tamperEvent = false;
     const transport = createRouterTransport(({ service }) => {
       service(APIService, {
-        getSigningWallet: () => ({ identity: { case: 'falcon', value: key } }),
+        getSigningWallet: () => ({ merkleRoot: signer.merkleRoot, keys }),
         smartContractEventsSearch: async req => {
           const page = req.pageCursor.length ? 2 : 1;
           expect(req.pageCursor).toEqual(page === 2 ? Uint8Array.of(9, 8) : new Uint8Array());
           const response = create(SmartContractEventsSearchResponseSchema, {
             publicKey: { walletAddress: bs58.decode(signer.walletAddress) },
+            signatureAlgorithm: signer.algorithm as KeyAlgorithm,
             events: [{ smartContract: req.smartContractId, eventData: [String(page)] }],
             requestDigest: corruptDigest ? hash : eventSearchRequestDigest(req),
             nextPageCursor: page === 1 ? Uint8Array.of(9, 8) : new Uint8Array()

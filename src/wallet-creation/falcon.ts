@@ -2,7 +2,7 @@ import { hmac } from '@noble/hashes/hmac.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { shake256 } from '@noble/hashes/sha3.js';
 import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
-import { falcon1024padded } from '@noble/post-quantum/falcon.js';
+import { falcon1024padded, falcon512padded } from '@noble/post-quantum/falcon.js';
 import { mnemonicToSeedSync, validateMnemonic, wordlists } from 'bip39';
 import bs58 from 'bs58';
 
@@ -16,9 +16,7 @@ import type { KalvoraSigner } from '../sign/signer.js';
 export * from '../shared/crypto/falcon-address.js';
 
 function algorithm(variant: FalconVariant) {
-  if (variant === FALCON_VARIANT.FALCON_512) {
-    throw new Error('Falcon-512 is disabled; Falcon-1024 (NIST Level 5) is required');
-  }
+  if (variant === FALCON_VARIANT.FALCON_512) return falcon512padded;
   if (variant === FALCON_VARIANT.FALCON_1024) return falcon1024padded;
   throw new Error('Unknown Falcon variant');
 }
