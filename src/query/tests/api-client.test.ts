@@ -17,7 +17,15 @@ import {
   NonceResponseSchema,
   PROPOSAL_TYPE
 } from '../../../proto/generated/kal_api_pb.js';
-import { CONTRACT_FEE_TYPE, KeyAlgorithm, PublicKeySchema, TRANSACTION_TYPE, TXN_STATUS } from '../../../proto/generated/txn_pb.js';
+import {
+  CONTRACT_FEE_TYPE,
+  KeyAlgorithm,
+  MultisigPolicySchema,
+  PublicKeySchema,
+  TRANSACTION_TYPE,
+  TXN_STATUS,
+  WalletHash
+} from '../../../proto/generated/txn_pb.js';
 import {
   BlockSchema,
   POST_GOVERNANCE_OUTCOME,
@@ -29,7 +37,14 @@ import { KalvoraRpcError, isKalvoraRpcError } from '../../grpc/errors.js';
 import { KEY_ALGORITHM, keygenPqc } from '../../shared/crypto/pqc-algorithms.js';
 import { KALVORA_NATIVE_TOKEN } from '../../shared/network/constants.js';
 import { ED25519_TEST_KEYS, ED448_TEST_KEYS } from '../../test-utils/index.js';
-import { KalvoraQueryClient, createQueryClient, getMultiPqcSigningWallet, isMultiPqcWallet } from '../api-client.js';
+import {
+  KalvoraQueryClient,
+  createQueryClient,
+  getMultiPqcSigningWallet,
+  getMultisigSigningWallet,
+  isMultiPqcWallet,
+  isMultisigWallet
+} from '../api-client.js';
 
 vi.unmock('@connectrpc/connect');
 vi.unmock('@connectrpc/connect-web');
@@ -528,10 +543,74 @@ describe('contract & fee queries', () => {
         }
       )).rejects.toThrow(/match addKeyCount \+ rotateKeyCount/i);
     });
+
+    it('supports Phase 2 multisig witnessAlgorithms, witnessCount (<= 128), and inputSigners BaseFeeRequest modes', async () => {
+      let request: unknown;
+      const query = client({
+        baseFee: req => {
+          request = req;
+          return response;
+        }
+      });
+
+      await query.getBaseFee(TRANSACTION_TYPE.COIN_TYPE, undefined, undefined, {
+        inputSigners: [
+          [KeyAlgorithm.FN_DSA_512, KeyAlgorithm.ML_DSA_44],
+          [KeyAlgorithm.ML_DSA_65]
+        ]
+      });
+      expect(request).toMatchObject({
+        txnType: TRANSACTION_TYPE.COIN_TYPE,
+        inputSigners: [
+          { algorithms: [KeyAlgorithm.FN_DSA_512, KeyAlgorithm.ML_DSA_44] },
+          { algorithms: [KeyAlgorithm.ML_DSA_65] }
+        ]
+      });
+
+      await query.getBaseFee(
+        TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE,
+        create(PublicKeySchema, { walletAddress: hash32(0x41) }),
+        undefined,
+        { witnessAlgorithms: [KeyAlgorithm.FN_DSA_512, KeyAlgorithm.ML_DSA_44] }
+      );
+      expect(request).toMatchObject({
+        txnType: TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE,
+        witnessAlgorithms: [KeyAlgorithm.FN_DSA_512, KeyAlgorithm.ML_DSA_44]
+      });
+
+      await query.getBaseFee(
+        TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE,
+        create(PublicKeySchema, { walletAddress: hash32(0x41) }),
+        undefined,
+        { witnessCount: 128, keyAlgorithm: KeyAlgorithm.FN_DSA_512 }
+      );
+      expect(request).toMatchObject({
+        txnType: TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE,
+        witnessCount: 128,
+        keyAlgorithm: KeyAlgorithm.FN_DSA_512
+      });
+
+      await expect(query.getBaseFee(TRANSACTION_TYPE.COIN_TYPE, undefined, undefined, {
+        inputSigners: [[KeyAlgorithm.FN_DSA_512]],
+        witnessAlgorithms: [KeyAlgorithm.FN_DSA_512]
+      })).rejects.toThrow(/mutually exclusive/i);
+
+      await expect(query.getBaseFee(TRANSACTION_TYPE.COIN_TYPE, undefined, undefined, {
+        inputSigners: [[KeyAlgorithm.SLH_DSA_SHA2_128F, KeyAlgorithm.SLH_DSA_SHA2_128F, KeyAlgorithm.SLH_DSA_SHA2_128F, KeyAlgorithm.SLH_DSA_SHA2_128F]]
+      })).rejects.toThrow(/CPU weight/i);
+
+      await expect(query.getBaseFee(TRANSACTION_TYPE.COIN_TYPE, undefined, undefined, {
+        witnessCount: 129
+      })).rejects.toThrow(/0 and 128/i);
+
+      await expect(query.getBaseFee(TRANSACTION_TYPE.COIN_TYPE, undefined, undefined, {
+        inputSigners: Array.from({ length: 65 }, () => [KeyAlgorithm.FN_DSA_512])
+      })).rejects.toThrow(/between 1 and 64/i);
+    });
   });
 
   describe('Multi-PQC wallet discovery & algorithm policy', () => {
-    it('getSigningWallet reads merkleRoot and keys without depending on identity.falcon', async () => {
+    it('getSigningWallet reads 0x04 merkleRoot/keys and 0x05 multisig fields cleanly', async () => {
       const ml = keygenPqc(KEY_ALGORITHM.ML_DSA_44);
       const root = hash32(0x42);
       const addr = bs58.encode(hash32(0x55));
@@ -544,10 +623,12 @@ describe('contract & fee queries', () => {
       const res = await query.getSigningWallet(addr);
       expect(res).toBeDefined();
       expect(isMultiPqcWallet(res)).toBe(true);
+      expect(isMultisigWallet(res)).toBe(false);
       expect(getMultiPqcSigningWallet(res)).toMatchObject({
         merkleRoot: root,
         keys: [{ algorithm: KeyAlgorithm.ML_DSA_44, rawPublicKey: ml.publicKey }]
       });
+      expect(getMultisigSigningWallet(res)).toBeUndefined();
       expect(await query.getMultiPqcSigningWallet(addr)).toMatchObject({
         merkleRoot: root,
         keys: [{ algorithm: KeyAlgorithm.ML_DSA_44, rawPublicKey: ml.publicKey }]
@@ -562,21 +643,78 @@ describe('contract & fee queries', () => {
       });
       expect(await clearedQuery.getSigningWallet(addr)).toBeDefined();
 
-      // Policy wallet is not Multi-PQC, yet is registered
-      const policyQuery = client({
+      // 0x05 multisig wallet is not Multi-PQC, yet is registered
+      const salt = hash32(0xaa);
+      const multisigPolicy = create(MultisigPolicySchema, {
+        tiers: [{ tierId: 1, memberAddresses: [hash32(0x11), hash32(0x22)] }],
+        combinations: [{ requirements: [{ tierId: 1, required: 2 }] }]
+      });
+      const multisigQuery = client({
         getSigningWallet: () => ({
-          identity: { case: 'policy', value: { members: [], patterns: [] } }
+          multisigPolicy,
+          multisigHash: WalletHash.BLAKE3_256,
+          multisigSalt: salt
         })
       });
-      const policyRes = await policyQuery.getSigningWallet(addr);
-      expect(policyRes?.identity.case).toBe('policy');
-      expect(isMultiPqcWallet(policyRes)).toBe(false);
-      expect(getMultiPqcSigningWallet(policyRes)).toBeUndefined();
+      const multisigRes = await multisigQuery.getSigningWallet(addr);
+      expect(multisigRes?.multisigPolicy).toBeDefined();
+      expect(isMultiPqcWallet(multisigRes)).toBe(false);
+      expect(isMultisigWallet(multisigRes)).toBe(true);
+      expect(getMultiPqcSigningWallet(multisigRes)).toBeUndefined();
+      expect(getMultisigSigningWallet(multisigRes)).toMatchObject({
+        multisigHash: WalletHash.BLAKE3_256,
+        multisigSalt: salt
+      });
+      expect(await multisigQuery.getMultisigSigningWallet(addr)).toMatchObject({
+        multisigHash: WalletHash.BLAKE3_256,
+        multisigSalt: salt
+      });
 
-      // Unregistered only when keys, merkleRoot, and policy are all absent
+      // Unregistered only when keys, merkleRoot, and multisigPolicy are all absent
       const emptyQuery = client({ getSigningWallet: () => ({}) });
       expect(await emptyQuery.getSigningWallet(addr)).toBeUndefined();
       expect(await emptyQuery.getMultiPqcSigningWallet(addr)).toBeUndefined();
+      expect(await emptyQuery.getMultisigSigningWallet(addr)).toBeUndefined();
+    });
+
+    it('getMultisigsByMember sends raw bytes and listAllMultisigsByMember paginates cursors cleanly', async () => {
+      const member = hash32(0x31);
+      const m1 = hash32(0xa1);
+      const m2 = hash32(0xa2);
+      const m3 = hash32(0xa3);
+      const seenRequests: { pageSize: number; pageCursor: Uint8Array; memberAddress: Uint8Array }[] = [];
+      const query = client({
+        getMultisigsByMember: req => {
+          seenRequests.push({
+            pageSize: req.pageSize,
+            pageCursor: req.pageCursor,
+            memberAddress: req.memberAddress
+          });
+          if (req.pageCursor.length === 0) {
+            return {
+              multisigAddresses: [m1, m2],
+              nextPageCursor: Uint8Array.of(1),
+              hasMore: true
+            };
+          }
+          return {
+            multisigAddresses: [m2, m3],
+            nextPageCursor: new Uint8Array(),
+            hasMore: false
+          };
+        }
+      });
+
+      const page1 = await query.getMultisigsByMember(bs58.encode(member), { pageSize: 2 });
+      expect(page1.hasMore).toBe(true);
+      expect(page1.multisigAddressesBase58).toEqual([bs58.encode(m1), bs58.encode(m2)]);
+
+      const all = await query.listAllMultisigsByMember(member, 2);
+      expect(all.multisigAddressesBase58).toEqual([bs58.encode(m1), bs58.encode(m2), bs58.encode(m3)]);
+      expect(seenRequests.every(r => bs58.encode(r.memberAddress) === bs58.encode(member))).toBe(true);
+
+      await expect(query.getMultisigsByMember(member, { pageSize: 1001 })).rejects.toThrow(/1000/);
+      await expect(query.getMultisigsByMember('bad')).rejects.toThrow(/address/i);
     });
 
     it('getWalletByPublicKey validates canonical keys before RPC and maps found/active/address', async () => {

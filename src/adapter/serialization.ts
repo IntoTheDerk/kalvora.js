@@ -62,6 +62,8 @@ for (const [key, exported] of Object.entries(txn_pb)) {
 }
 schemaRegistry.set(txn_pb.ActivateWalletKeyTXNSchema.typeName, txn_pb.ActivateWalletKeyTXNSchema);
 schemaRegistry.set(txn_pb.UpdateWalletKeysTXNSchema.typeName, txn_pb.UpdateWalletKeysTXNSchema);
+schemaRegistry.set(txn_pb.MultisigWalletRegistrationSchema.typeName, txn_pb.MultisigWalletRegistrationSchema);
+schemaRegistry.set(txn_pb.UpdateMultisigTXNSchema.typeName, txn_pb.UpdateMultisigTXNSchema);
 
 // ============================================================================
 // BASE64 (Works in Node, browsers, and React Native)

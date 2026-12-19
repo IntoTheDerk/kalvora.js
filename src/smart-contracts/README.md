@@ -25,7 +25,7 @@ amounts remain finite budgets. Staking, DEX, bootstrapping, and Kalvora bridge
 helpers accept the same budgets. Pass `gasFeeInUsd` for a gas allowance that the
 SDK converts using the fee instrument's rate. For an offline call, set the full
 network and gas cap directly in `feeAmountParts`. The registered signing
-helpers use the wallet's chain and Falcon variant or selected policy witnesses
+helpers use the wallet's chain and PQC algorithm or `0x05` multisig signatures
 when building and pricing the transaction.
 
 When the contract spends its **own** wallet balance on a fee-bearing asset,

@@ -76,7 +76,7 @@ export function verifyOperatorResponse(
   const signer = response.publicKey;
   if (!signer?.walletAddress || !matchesOperatorAddress(operator) || !bytesEqual(signer.walletAddress, decodeWalletAddress(operator.address)) ||
       signer.single.length || signer.multi || signer.governanceAuth !== undefined ||
-      signer.smartContractAuth !== undefined || signer.parentContract !== undefined || signer.witnesses.length) return false;
+      signer.smartContractAuth !== undefined || signer.parentContract !== undefined || signer.multisigSignatures.length) return false;
   if (!isSupportedKeyAlgorithm(response.signatureAlgorithm)) return false;
   const keyEntry = operator.keys.find(entry => entry.algorithm === response.signatureAlgorithm);
   if (!keyEntry) return false;

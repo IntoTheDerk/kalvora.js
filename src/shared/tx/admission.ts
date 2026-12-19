@@ -1,10 +1,18 @@
 import { fromBinary, isMessage, toBinary, type Message } from '@bufbuild/protobuf';
 
-import { CoinTXNSchema, GovernanceProposalSchema, WalletRegistrationSchema, type BaseTXN, type GovernanceTXN } from '../../../proto/generated/txn_pb.js';
+import {
+  CoinTXNSchema,
+  GovernanceProposalSchema,
+  MultisigWalletRegistrationSchema,
+  WalletRegistrationSchema,
+  type BaseTXN,
+  type GovernanceTXN
+} from '../../../proto/generated/txn_pb.js';
 import { assertTransactionContext, supportsMultisigExpiry, type TransactionContext } from '../../sign/context.js';
 import { governanceCoinAuthority } from '../../sign/finalize.js';
 import { assertCoinSubmissionProofs, governanceChildSchema } from '../../sign/resources.js';
-import { derivePolicyAddress, policyAllowsExpiry } from '../../wallet-registration/policy.js';
+import { fromProtoMultisigPolicy } from '../../wallet-registration/multisig.js';
+import { deriveMultisigAddressV2, evaluateMultisigPolicy } from '../crypto/multisig-policy.js';
 import { createTransactionHash } from '../crypto/signature-utils.js';
 import { bytesEqual, bytesToHex } from '../utils/byte-utils.js';
 
@@ -12,20 +20,24 @@ import { assertTransactionTimeBounds, assertTransactionTimeWindow, type Transact
 
 type Transaction = Message & { base?: BaseTXN };
 
-// The wire envelope contains witness slots, but a registered policy's class rules
-// live in the registry. The validator resolves those rules on the target chain.
 function assertExpiryProofs(txn: Transaction): void {
   if (isMessage(txn, WalletRegistrationSchema)) {
+    throw new Error('Explicit expiry is not permitted on 0x04 WalletRegistration');
+  }
+  if (isMessage(txn, MultisigWalletRegistrationSchema)) {
     const key = txn.base?.publicKey;
-    if (txn.identity.case !== 'policy' || !key?.walletAddress ||
-        !bytesEqual(derivePolicyAddress(txn.identity.value, txn.walletHash), key.walletAddress) ||
-        !policyAllowsExpiry(txn.identity.value, key.witnesses.map(w => w.slot))) {
-      throw new Error('Explicit expiry requires qualifying witnesses for the proposed wallet policy');
+    if (!key?.walletAddress || !txn.policy) {
+      throw new Error('Explicit expiry requires qualifying multisigSignatures for MultisigWalletRegistration');
+    }
+    const policy = fromProtoMultisigPolicy(txn.policy);
+    if (!bytesEqual(deriveMultisigAddressV2(policy, txn.salt, txn.walletHash), key.walletAddress) ||
+        !evaluateMultisigPolicy(policy, key.multisigSignatures.map(s => s.walletAddress)).qualifiesForExpiry) {
+      throw new Error('Explicit expiry requires qualifying multisigSignatures for the proposed multisig policy');
     }
     return;
   }
   const authorizers = isMessage(txn, CoinTXNSchema) ? txn.auth?.publicKey : [txn.base?.publicKey];
-  if (!authorizers?.some(key => key?.walletAddress && key.witnesses.length >= 2)) {
+  if (!authorizers?.some(key => key?.walletAddress && key.multisigSignatures.length >= 2)) {
     throw new Error('Explicit expiry requires a multisig debit authorization');
   }
 }

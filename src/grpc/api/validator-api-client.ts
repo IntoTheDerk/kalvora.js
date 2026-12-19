@@ -6,6 +6,7 @@ import type {
   BalanceResponse,
   BaseFeeRequest,
   BaseFeeResponse,
+  InputSignerAlgorithms,
   NonceResponse,
   ProposalDetailRequest,
   ProposalDetailResponse,
@@ -16,6 +17,8 @@ import {
   APIService,
   BalanceRequestSchema,
   BaseFeeRequestSchema,
+  InputSignerAlgorithmsSchema,
+  MultisigsByMemberRequestSchema,
   NonceRequestSchema,
   RetiredAlgorithmsRequestSchema,
   TokenFeeInfoRequestSchema,
@@ -27,19 +30,30 @@ import { decodeBalanceNonceAddress } from '../../query/keys.js';
 import {
   isCanonicalPqcPublicKey,
   isSupportedKeyAlgorithm,
+  KEY_ALGORITHM,
+  pqcCpuWeight,
   type SupportedKeyAlgorithm
 } from '../../shared/crypto/pqc-algorithms.js';
 import { decodeWalletAddress, isWalletAddressBytes } from '../../shared/crypto/wallet-address.js';
+import { bytesToHex } from '../../shared/utils/byte-utils.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { createClient } from '../client-factory.js';
 
-/** Optional Milestone 1 fields for single-wallet `BaseFeeRequest` quoting. */
+export const MAX_BASE_FEE_AUTH_CHECKS = 128;
+export const MAX_BASE_FEE_CPU_WEIGHT = 128;
+export const MAX_BASE_FEE_INPUTS = 64;
+export const MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE = 1000;
+
+/** Optional single-wallet and multisig fields for `BaseFeeRequest` quoting. */
 export interface BaseFeeRequestOptions {
   readonly keyAlgorithm?: KeyAlgorithm;
   readonly additionalSignerAlgorithm?: KeyAlgorithm;
   readonly addKeyCount?: number;
   readonly rotateKeyCount?: number;
   readonly directBindingAlgorithms?: readonly KeyAlgorithm[];
+  readonly witnessCount?: number;
+  readonly witnessAlgorithms?: readonly KeyAlgorithm[];
+  readonly inputSigners?: readonly (readonly KeyAlgorithm[])[];
 }
 
 export interface WalletByPublicKeyInfo {
@@ -54,12 +68,38 @@ export interface RetiredAlgorithmsInfo {
   readonly policyContractId: string;
 }
 
+export interface MultisigsByMemberOptions {
+  readonly pageSize?: number;
+  readonly pageCursor?: Uint8Array;
+}
+
+export interface MultisigsByMemberPage {
+  readonly multisigAddresses: readonly Uint8Array[];
+  readonly multisigAddressesBase58: readonly string[];
+  readonly nextPageCursor: Uint8Array;
+  readonly hasMore: boolean;
+}
+
+export interface MultisigsByMemberList {
+  readonly multisigAddresses: readonly Uint8Array[];
+  readonly multisigAddressesBase58: readonly string[];
+}
+
+/** Resolve a Base58 or raw wallet address for `GetMultisigsByMember`. */
+export function normalizeMemberWalletAddress(memberAddress: string | Uint8Array): Uint8Array {
+  if (typeof memberAddress === 'string') return decodeWalletAddress(memberAddress);
+  if (!(memberAddress instanceof Uint8Array) || !isWalletAddressBytes(memberAddress)) {
+    throw new Error('Member address must be a valid wallet address');
+  }
+  return memberAddress;
+}
+
 /**
  * Validator API client interface
  */
 export function additionalFeeSigner(identity: string | PublicKey): PublicKey {
   if (typeof identity === 'string') return create(PublicKeySchema, { walletAddress: decodeWalletAddress(identity) });
-  if (!identity.walletAddress || !isWalletAddressBytes(identity.walletAddress) || identity.witnesses.length ||
+  if (!identity.walletAddress || !isWalletAddressBytes(identity.walletAddress) || identity.multisigSignatures.length ||
       identity.single.length || identity.multi || identity.smartContractAuth !== undefined ||
       identity.governanceAuth !== undefined || identity.parentContract !== undefined) {
     throw new Error('Additional fee signer must contain only a registered wallet address');
@@ -67,7 +107,7 @@ export function additionalFeeSigner(identity: string | PublicKey): PublicKey {
   return identity;
 }
 
-/** Build and validate a single-wallet `BaseFeeRequest`. */
+/** Build and validate a `BaseFeeRequest` (single-wallet, single-sender multisig, or multi-input `CoinTXN`). */
 export function buildBaseFeeRequest(
   txnType: TRANSACTION_TYPE,
   publicKey?: PublicKey,
@@ -79,7 +119,10 @@ export function buildBaseFeeRequest(
     additionalSignerAlgorithm,
     addKeyCount,
     rotateKeyCount,
-    directBindingAlgorithms
+    directBindingAlgorithms,
+    witnessCount,
+    witnessAlgorithms,
+    inputSigners
   } = feeOptions;
 
   const resolvedAdditionalSigner = additionalSigner !== undefined ? additionalFeeSigner(additionalSigner) : undefined;
@@ -99,17 +142,78 @@ export function buildBaseFeeRequest(
     throw new Error('additionalSigner requires publicKey');
   }
 
-  const validateCount = (count: number | undefined, field: string): number | undefined => {
+  const validateCount = (count: number | undefined, field: string, max: number): number | undefined => {
     if (count === undefined) return undefined;
-    if (!Number.isInteger(count) || count < 0 || count > 64) {
-      throw new RangeError(`${field} must be an integer between 0 and 64`);
+    if (!Number.isInteger(count) || count < 0 || count > max) {
+      throw new RangeError(`${field} must be an integer between 0 and ${max}`);
     }
     return count;
   };
-  const validAddCount = validateCount(addKeyCount, 'addKeyCount');
-  const validRotateCount = validateCount(rotateKeyCount, 'rotateKeyCount');
+  const validAddCount = validateCount(addKeyCount, 'addKeyCount', 64);
+  const validRotateCount = validateCount(rotateKeyCount, 'rotateKeyCount', 64);
   if ((validAddCount ?? 0) + (validRotateCount ?? 0) > 64) {
     throw new RangeError('addKeyCount + rotateKeyCount cannot exceed 64');
+  }
+
+  const validWitnessCount = validateCount(witnessCount, 'witnessCount', MAX_BASE_FEE_AUTH_CHECKS);
+
+  let validWitnessAlgorithms: KeyAlgorithm[] | undefined;
+  if (witnessAlgorithms !== undefined) {
+    if (witnessAlgorithms.length > MAX_BASE_FEE_AUTH_CHECKS) {
+      throw new RangeError(`witnessAlgorithms cannot exceed ${MAX_BASE_FEE_AUTH_CHECKS} entries`);
+    }
+    let witnessCpu = 0;
+    for (const algo of witnessAlgorithms) {
+      if (!isSupportedKeyAlgorithm(algo)) {
+        throw new Error(`Unsupported witnessAlgorithms entry: ${String(algo)}`);
+      }
+      witnessCpu += pqcCpuWeight(algo);
+    }
+    if (witnessCpu > MAX_BASE_FEE_CPU_WEIGHT) {
+      throw new RangeError(`witnessAlgorithms CPU weight (${witnessCpu}) exceeds ${MAX_BASE_FEE_CPU_WEIGHT}`);
+    }
+    if (validWitnessCount !== undefined && witnessAlgorithms.length > 0 && validWitnessCount !== witnessAlgorithms.length) {
+      throw new Error('witnessCount must match witnessAlgorithms length when both are provided');
+    }
+    validWitnessAlgorithms = [...witnessAlgorithms] as KeyAlgorithm[];
+  } else if (validWitnessCount !== undefined && validWitnessCount > 0) {
+    const countAlgo = keyAlgorithm ?? KEY_ALGORITHM.FN_DSA_512;
+    const countCpu = validWitnessCount * pqcCpuWeight(countAlgo);
+    if (countCpu > MAX_BASE_FEE_CPU_WEIGHT) {
+      throw new RangeError(`witnessCount CPU weight (${countCpu}) exceeds ${MAX_BASE_FEE_CPU_WEIGHT}`);
+    }
+  }
+
+  let validInputSigners: InputSignerAlgorithms[] | undefined;
+  if (inputSigners !== undefined) {
+    if (validWitnessCount !== undefined || (validWitnessAlgorithms && validWitnessAlgorithms.length > 0) ||
+        (publicKey?.multisigSignatures.length ?? 0) > 0) {
+      throw new Error('inputSigners is mutually exclusive with witnessCount, witnessAlgorithms, and publicKey.multisigSignatures');
+    }
+    if (inputSigners.length === 0 || inputSigners.length > MAX_BASE_FEE_INPUTS) {
+      throw new RangeError(`inputSigners must contain between 1 and ${MAX_BASE_FEE_INPUTS} inputs`);
+    }
+    let totalChecks = 0;
+    let totalCpu = 0;
+    validInputSigners = inputSigners.map((algorithms, idx) => {
+      if (!algorithms.length) {
+        throw new Error(`inputSigners[${idx}] must contain at least one KeyAlgorithm`);
+      }
+      for (const algo of algorithms) {
+        if (!isSupportedKeyAlgorithm(algo)) {
+          throw new Error(`Unsupported inputSigners[${idx}] entry: ${String(algo)}`);
+        }
+        totalChecks += 1;
+        totalCpu += pqcCpuWeight(algo);
+      }
+      return create(InputSignerAlgorithmsSchema, { algorithms: [...algorithms] as KeyAlgorithm[] });
+    });
+    if (totalChecks > MAX_BASE_FEE_AUTH_CHECKS) {
+      throw new RangeError(`inputSigners total check count (${totalChecks}) exceeds ${MAX_BASE_FEE_AUTH_CHECKS}`);
+    }
+    if (totalCpu > MAX_BASE_FEE_CPU_WEIGHT) {
+      throw new RangeError(`inputSigners total CPU weight (${totalCpu}) exceeds ${MAX_BASE_FEE_CPU_WEIGHT}`);
+    }
   }
 
   let validDirectBindings: KeyAlgorithm[] | undefined;
@@ -140,7 +244,10 @@ export function buildBaseFeeRequest(
       : {}),
     ...(validAddCount !== undefined ? { addKeyCount: validAddCount } : {}),
     ...(validRotateCount !== undefined ? { rotateKeyCount: validRotateCount } : {}),
-    ...(validDirectBindings && validDirectBindings.length > 0 ? { directBindingAlgorithms: validDirectBindings } : {})
+    ...(validDirectBindings && validDirectBindings.length > 0 ? { directBindingAlgorithms: validDirectBindings } : {}),
+    ...(validWitnessCount !== undefined ? { witnessCount: validWitnessCount } : {}),
+    ...(validWitnessAlgorithms && validWitnessAlgorithms.length > 0 ? { witnessAlgorithms: validWitnessAlgorithms } : {}),
+    ...(validInputSigners && validInputSigners.length > 0 ? { inputSigners: validInputSigners } : {})
   });
 }
 
@@ -170,6 +277,8 @@ export interface ValidatorAPIClient {
     feeOptions?: BaseFeeRequestOptions
   ): Promise<BaseFeeResponse>;
   getSigningWallet(address: string): Promise<SigningWalletResponse>;
+  getMultisigsByMember(memberAddress: string | Uint8Array, options?: MultisigsByMemberOptions): Promise<MultisigsByMemberPage>;
+  listAllMultisigsByMember(memberAddress: string | Uint8Array, pageSize?: number): Promise<MultisigsByMemberList>;
   getWalletByPublicKey(algorithm: SupportedKeyAlgorithm, rawPublicKey: Uint8Array): Promise<WalletByPublicKeyInfo>;
   getRetiredAlgorithms(): Promise<RetiredAlgorithmsInfo>;
   proposalDetail(request: ProposalDetailRequest): Promise<ProposalDetailResponse>;
@@ -234,6 +343,72 @@ class ValidatorAPIClientImpl implements ValidatorAPIClient {
 
   getSigningWallet(address: string): Promise<SigningWalletResponse> {
     return this.client.getSigningWallet({ walletAddress: decodeWalletAddress(address) });
+  }
+
+  async getMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    options: MultisigsByMemberOptions = {}
+  ): Promise<MultisigsByMemberPage> {
+    const rawMemberAddress = normalizeMemberWalletAddress(memberAddress);
+    const pageSize = options.pageSize ?? 0;
+    if (!Number.isInteger(pageSize) || pageSize < 0 || pageSize > MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE) {
+      throw new RangeError(`pageSize must be an integer between 0 and ${MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE}`);
+    }
+    const pageCursor = options.pageCursor ?? new Uint8Array();
+    const response = await this.client.getMultisigsByMember(create(MultisigsByMemberRequestSchema, {
+      memberAddress: rawMemberAddress,
+      pageSize,
+      pageCursor
+    }));
+    const multisigAddresses = response.multisigAddresses.map(addr => addr.slice());
+    return {
+      multisigAddresses,
+      multisigAddressesBase58: multisigAddresses.map(addr => bs58.encode(addr)),
+      nextPageCursor: response.nextPageCursor,
+      hasMore: response.hasMore
+    };
+  }
+
+  async listAllMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    pageSize = 100
+  ): Promise<MultisigsByMemberList> {
+    const rawMemberAddress = normalizeMemberWalletAddress(memberAddress);
+    const seen = new Set<string>();
+    const multisigAddresses: Uint8Array[] = [];
+    const multisigAddressesBase58: string[] = [];
+    let cursor: Uint8Array | undefined;
+    let lastCursorHex: string | undefined;
+
+    for (;;) {
+      const page = await this.getMultisigsByMember(rawMemberAddress, {
+        pageSize,
+        ...(cursor ? { pageCursor: cursor } : {})
+      });
+      for (let i = 0; i < page.multisigAddresses.length; i++) {
+        const raw = page.multisigAddresses[i];
+        const b58 = page.multisigAddressesBase58[i];
+        if (!raw || b58 === undefined) continue;
+        const hex = bytesToHex(raw);
+        if (!seen.has(hex)) {
+          seen.add(hex);
+          multisigAddresses.push(raw);
+          multisigAddressesBase58.push(b58);
+        }
+      }
+      if (!page.hasMore) break;
+      if (page.nextPageCursor.length === 0) {
+        throw new Error('GetMultisigsByMember returned hasMore=true with an empty nextPageCursor');
+      }
+      const nextHex = bytesToHex(page.nextPageCursor);
+      if (lastCursorHex !== undefined && nextHex === lastCursorHex) {
+        throw new Error('GetMultisigsByMember pagination cursor did not advance');
+      }
+      lastCursorHex = nextHex;
+      cursor = page.nextPageCursor;
+    }
+
+    return { multisigAddresses, multisigAddressesBase58 };
   }
 
   async getWalletByPublicKey(algorithm: SupportedKeyAlgorithm, rawPublicKey: Uint8Array): Promise<WalletByPublicKeyInfo> {

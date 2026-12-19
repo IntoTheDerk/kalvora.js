@@ -141,7 +141,7 @@ export {
   sponsorTransaction,
   resolveSignerAlgorithm,
   type TransactionSigner,
-  type PolicySigner,
+  type MultisigSigner,
   finalizeTransactionHash,
   type KalvoraSigner,
   type CoinTXNKeyPair
@@ -149,7 +149,8 @@ export {
 export {
   signedFeeTemplate,
   type ProofLayout,
-  type SignerProofLayout
+  type SignerProofLayout,
+  type MultisigProofEntry
 } from './src/shared/fee-calculators/proof-layout.js';
 
 export {
@@ -170,9 +171,11 @@ export {
   MAX_CPU_VERIFICATION_WEIGHT,
   MAX_VERIFICATIONS,
   MAX_VERIFICATION_BYTES,
-  MAX_COIN_SLOTS
+  MAX_COIN_SLOTS,
+  MAX_TYPED_WIRE_FIELDS
 } from './src/sign/resources.js';
 export { pinNetwork } from './src/client/networks.js';
+export * from './src/shared/crypto/multisig-policy.js';
 export * from './src/shared/crypto/pqc-algorithms.js';
 export * from './src/shared/crypto/wallet-address.js';
 export * from './src/shared/crypto/wallet-merkle.js';
@@ -531,9 +534,16 @@ export {
   PublicKeyEntrySchema,
   DirectKeyBindingSchema,
   MultiKeyRegistrationSchema,
+  MultisigSignatureSchema,
+  MultisigTierSchema,
+  MultisigTierRequirementSchema,
+  MultisigCombinationSchema,
+  MultisigPolicySchema,
   WalletRegistrationSchema,
   ActivateWalletKeyTXNSchema,
-  UpdateWalletKeysTXNSchema
+  UpdateWalletKeysTXNSchema,
+  MultisigWalletRegistrationSchema,
+  UpdateMultisigTXNSchema
 } from './proto/generated/txn_pb.js';
 
 export type {
@@ -542,9 +552,16 @@ export type {
   PublicKeyEntry,
   DirectKeyBinding,
   MultiKeyRegistration,
+  MultisigSignature,
+  MultisigTier,
+  MultisigTierRequirement,
+  MultisigCombination,
+  MultisigPolicy,
   WalletRegistration,
   ActivateWalletKeyTXN,
   UpdateWalletKeysTXN,
+  MultisigWalletRegistration,
+  UpdateMultisigTXN,
   CoinTXN,
   MintTXN,
   ItemizedMintTXN,

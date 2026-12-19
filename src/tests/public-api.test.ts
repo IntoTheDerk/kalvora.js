@@ -119,9 +119,43 @@ describe('package root exports', () => {
 
     for (const removed of [
       'FalconKey', 'FalconWallet', 'FALCON_HD_V1', 'FALCON_HD_V2', 'FALCON_VARIANT',
-      'deriveFalconAddress', 'falconVariantFromKey', 'falconSignatureSize', 'verifyFalconSignature'
+      'deriveFalconAddress', 'falconVariantFromKey', 'falconSignatureSize', 'verifyFalconSignature',
+      'WalletWitnessSchema', 'WalletMemberSchema', 'WalletThresholdSchema', 'WalletPatternSchema',
+      'WalletPolicySchema', 'FalconPublicKeySchema',
+      'derivePolicyAddress', 'encodePolicyDescriptor', 'policyAllowsExpiry', 'validatePolicyMemberKeys',
+      'selectMultisigWitnessSlots', 'multisigFeeProofSlots',
+      'prepareMultisigRegistration', 'signMultisigRegistration', 'assembleMultisigRegistration',
+      'importMultisigWallet', 'getMultisigMemberAddress', 'verifyMultisigTransferWitness'
     ]) {
       expect(exported[removed], removed).toBeUndefined();
+    }
+  });
+
+  it('exposes Phase 2 Tiered Multi-PQC Multisig (0x05 KAL_WALLET_V2) exports without legacy 0x03', () => {
+    expect(sdk.TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE).toBe(28);
+    expect(sdk.TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE).toBe(29);
+    expect(sdk.proto.txn).toHaveProperty('MultisigWalletRegistrationSchema');
+    expect(sdk.proto.txn).toHaveProperty('UpdateMultisigTXNSchema');
+    expect(sdk.proto.txn).toHaveProperty('MultisigPolicySchema');
+    expect(sdk.proto.txn).toHaveProperty('MultisigSignatureSchema');
+    expect(sdk.proto.txn).not.toHaveProperty('WalletPolicySchema');
+    expect(sdk.proto.txn).not.toHaveProperty('WalletWitnessSchema');
+
+    for (const name of [
+      'MULTISIG_DOMAIN_V2', 'MULTISIG_DERIVATION_VERSION', 'MULTISIG_SALT_BYTES',
+      'MAX_MULTISIG_TIERS', 'MAX_MULTISIG_MEMBERS', 'MAX_MULTISIG_COMBINATIONS',
+      'MAX_MULTISIG_TOTAL_REQUIREMENTS', 'MAX_MULTISIG_POLICY_BYTES',
+      'compareBytesUnsigned', 'encodeCanonicalMultisigPolicy', 'deriveMultisigAddressV2',
+      'evaluateMultisigPolicy', 'policyAllowsMultisigExpiry', 'sortMultisigSignatures',
+      'createMultisigPolicy', 'createMultisigWallet', 'toProtoMultisigPolicy', 'fromProtoMultisigPolicy',
+      'buildMultisigWalletRegistration', 'buildUpdateMultisig',
+      'verifyMultisigTransferSignature', 'isMultisigWallet', 'getMultisigSigningWallet',
+      'MAX_TYPED_WIRE_FIELDS',
+      'MultisigSignatureSchema', 'MultisigTierSchema', 'MultisigTierRequirementSchema',
+      'MultisigCombinationSchema', 'MultisigPolicySchema',
+      'MultisigWalletRegistrationSchema', 'UpdateMultisigTXNSchema'
+    ]) {
+      expect(exported[name], name).toBeDefined();
     }
   });
 

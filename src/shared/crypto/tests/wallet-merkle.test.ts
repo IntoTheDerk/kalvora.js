@@ -105,7 +105,7 @@ describe('Wallet Merkle tree & golden vectors', () => {
       const sig = base.signature;
       delete base.signature;
       delete base.feePayer;
-      if (base.publicKey) base.publicKey.witnesses = [];
+      if (base.publicKey) base.publicKey.multisigSignatures = [];
       const preimage = toBinary(WalletRegistrationSchema, txn);
       expect(verifyPqcSignature(algo, rawPk, preimage, sig)).toBe(true);
       expect(verifyPqcSignature(algo, rawPk, wire, sig)).toBe(false);

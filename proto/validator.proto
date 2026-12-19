@@ -54,6 +54,8 @@ service ValidatorService{
     rpc ValidatorProposalCancel(kal_txn.ProposalCancelTXN) returns (google.protobuf.Empty);
     rpc ValidatorActivateWalletKey(kal_txn.ActivateWalletKeyTXN) returns (google.protobuf.Empty);
     rpc ValidatorUpdateWalletKeys(kal_txn.UpdateWalletKeysTXN) returns (google.protobuf.Empty);
+    rpc ValidatorRegisterMultisig(kal_txn.MultisigWalletRegistration) returns (google.protobuf.Empty);
+    rpc ValidatorUpdateMultisig(kal_txn.UpdateMultisigTXN) returns (google.protobuf.Empty);
     
     // Checkpoint sync for new validators
     rpc GetCheckpointInfo(CheckpointInfoRequest) returns (CheckpointInfo);

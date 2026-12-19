@@ -43,9 +43,9 @@ export function validateCurrentContractFields(options: {
       }
     }
     const id = key.publicKey;
-    if (!id || id.single.length || id.multi || id.witnesses.length ||
+    if (!id || id.single.length || id.multi || id.multisigSignatures.length ||
         [id.parentContract, id.walletAddress, id.smartContractAuth, id.governanceAuth].filter(value => value !== undefined).length !== 1) {
-      throw new Error('Each restricted key must have exactly one typed authority and no witnesses');
+      throw new Error('Each restricted key must have exactly one typed authority and no multisig signatures');
     }
     if (id.walletAddress !== undefined && !isWalletAddressBytes(id.walletAddress)) throw new Error('Invalid grant wallet address');
     if (id.parentContract !== undefined) {

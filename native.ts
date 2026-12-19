@@ -40,19 +40,40 @@ export {
   type WalletRegistration,
   type ActivateWalletKeyTXN,
   type UpdateWalletKeysTXN,
+  type MultisigWalletRegistration,
+  type UpdateMultisigTXN,
   type MultiKeyRegistration,
   type DirectKeyBinding,
-  type PublicKeyEntry
+  type PublicKeyEntry,
+  type MultisigSignature,
+  type MultisigPolicy,
+  type MultisigTier,
+  type MultisigTierRequirement,
+  type MultisigCombination
 } from './proto/generated/txn_pb.js';
 
 export {
   buildWalletRegistration,
   buildActivateWalletKey,
   buildUpdateWalletKeys,
+  buildMultisigWalletRegistration,
+  buildUpdateMultisig,
   createSignedDirectKeyBinding,
+  createMultisigPolicy,
+  createMultisigWallet,
+  toProtoMultisigPolicy,
+  fromProtoMultisigPolicy,
   type WalletRegistrationInput,
   type ActivateWalletKeyInput,
   type UpdateWalletKeysInput,
+  type MultisigWalletRegistrationInput,
+  type UpdateMultisigInput,
+  type CreateMultisigPolicyInput,
+  type CreateMultisigWalletInput,
+  type CreatedMultisigWallet,
+  type MultisigPolicyTierSpec,
+  type MultisigPolicyCombinationSpec,
+  type MultisigSigner,
   type DirectKeyBindingTarget,
   type DirectKeyBindingCredential,
   type DirectKeyBindingInput
@@ -88,12 +109,14 @@ export {
 export {
   assertAuthenticationBudget,
   assertRegisteredSubmission,
-  allowsFeePayer
+  allowsFeePayer,
+  MAX_TYPED_WIRE_FIELDS
 } from './src/sign/resources.js';
 export {
   signedFeeTemplate,
   type ProofLayout,
-  type SignerProofLayout
+  type SignerProofLayout,
+  type MultisigProofEntry
 } from './src/shared/fee-calculators/proof-layout.js';
 
 export {
@@ -110,6 +133,7 @@ export {
   decodeWalletAddress,
   isWalletAddress
 } from './src/shared/crypto/wallet-address.js';
+export * from './src/shared/crypto/multisig-policy.js';
 export { isValidContractId } from './src/shared/utils/validation.js';
 export { isCanonicalContractId } from './src/protocol/contract-id.js';
 export { KALVORA_NATIVE_TOKEN } from './src/shared/network/constants.js';

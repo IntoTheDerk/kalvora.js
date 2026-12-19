@@ -13,6 +13,7 @@
  */
 
 export * from './src/wallet-creation/pqc.js';
+export * from './src/shared/crypto/multisig-policy.js';
 export * from './src/shared/crypto/pqc-algorithms.js';
 export * from './src/shared/crypto/wallet-address.js';
 export * from './src/shared/crypto/wallet-merkle.js';

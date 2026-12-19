@@ -5,8 +5,7 @@ import {
   MultiKeyRegistrationSchema,
   PublicKeyEntrySchema,
   WalletHash,
-  WalletRegistrationSchema,
-  type WalletPolicy
+  WalletRegistrationSchema
 } from '../../proto/generated/txn_pb.js';
 import { isCanonicalPqcPublicKey, isSupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import { isValidWalletHash } from '../shared/crypto/wallet-address.js';
@@ -21,11 +20,9 @@ import {
 } from '../shared/crypto/wallet-merkle.js';
 import { buildStandardTransaction, type StandardTXNOptions } from '../shared/tx/standard.js';
 
-import { selectMultisigWitnessSlots } from './class-policy.js';
-import { derivePolicyAddress, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
-
-export { derivePolicyAddress, encodePolicyDescriptor, policyAllowsExpiry, validatePolicyMemberKeys, type PolicyMemberKey } from './policy.js';
 export { buildActivateWalletKey, type ActivateWalletKeyInput } from './activate-key.js';
+export { buildMultisigWalletRegistration, type MultisigWalletRegistrationInput } from './register-multisig.js';
+export { buildUpdateMultisig, type UpdateMultisigInput } from './update-multisig.js';
 export {
   buildUpdateWalletKeys,
   createSignedDirectKeyBinding,
@@ -37,10 +34,10 @@ export {
 
 export * from './multisig.js';
 
-export type WalletRegistrationInput = { walletHash?: WalletHash } & (
-  | { multiPqc: MultiKeyRegistrationInput }
-  | { policy: WalletPolicy; memberKeys: readonly PolicyMemberKey[] }
-);
+export type WalletRegistrationInput = {
+  walletHash?: WalletHash;
+  multiPqc: MultiKeyRegistrationInput;
+};
 
 function validateMultiPqcRegistration(multiPqc: MultiKeyRegistrationInput): void {
   if (!multiPqc || typeof multiPqc !== 'object') {
@@ -74,30 +71,12 @@ function validateMultiPqcRegistration(multiPqc: MultiKeyRegistrationInput): void
   }
 }
 
-/** Build an unsigned registration. A fresh address signs with nonce one. */
+/** Build an unsigned `0x04` personal `WalletRegistration`. A fresh address signs with nonce one. */
 export async function buildWalletRegistration(input: WalletRegistrationInput, options: StandardTXNOptions = {}) {
   const walletHash = input.walletHash ?? WalletHash.BLAKE3_256;
   if (!isValidWalletHash(walletHash)) throw new Error('Unknown wallet hash');
-  const isPolicy = 'policy' in input;
-  if (options.expiresAt !== undefined && (!isPolicy || !selectMultisigWitnessSlots({
-    classIds: input.policy.members.map(m => m.classId), patterns: input.policy.patterns.map(p => p.thresholds)
-  }, input.policy.members.map((_, i) => i), true))) {
-    throw new Error('Registration expiresAt requires a qualifying multisig policy');
-  }
-
-  if (isPolicy) {
-    const address = derivePolicyAddress(input.policy, walletHash);
-    validatePolicyMemberKeys(input.policy, input.memberKeys);
-    return buildStandardTransaction({
-      operation: 'buildWalletRegistration',
-      schema: WalletRegistrationSchema,
-      publicKeyId: bs58.encode(address),
-      fields: {
-        walletHash,
-        identity: { case: 'policy', value: input.policy }
-      },
-      options
-    });
+  if (options.expiresAt !== undefined) {
+    throw new Error('WalletRegistration (0x04 multiPqc) cannot carry base.expiresAt');
   }
 
   validateMultiPqcRegistration(input.multiPqc);

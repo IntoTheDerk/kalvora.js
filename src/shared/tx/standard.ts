@@ -437,7 +437,7 @@ export async function submitStandardTransaction(
   txn: { $typeName: string; base?: BaseTXN },
   grpcConfig: GRPCConfig = {}
 ): Promise<string> {
-  if ((!txn.base?.signature?.length && !txn.base?.publicKey?.witnesses.length) || !txn.base?.hash?.length) {
+  if ((!txn.base?.signature?.length && !txn.base?.publicKey?.multisigSignatures.length) || !txn.base?.hash?.length) {
     throw new Error('Transaction must be signed before submission (missing signature or hash)');
   }
   const { submitTransaction } = await import('../../grpc/transaction/transaction-client.js');

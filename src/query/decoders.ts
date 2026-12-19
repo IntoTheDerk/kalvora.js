@@ -206,7 +206,9 @@ const TXNS_LIST_TYPES = {
   proposalCancelTxns: TRANSACTION_TYPE.PROPOSAL_CANCEL_TYPE,
   walletRegistrations: TRANSACTION_TYPE.REGISTER_WALLET_TYPE,
   activateWalletKeyTxns: TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE,
-  updateWalletKeysTxns: TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE
+  updateWalletKeysTxns: TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE,
+  multisigWalletRegistrations: TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE,
+  updateMultisigTxns: TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE
 } as const satisfies Partial<Record<keyof TXNS, TRANSACTION_TYPE>>;
 
 /** A transaction extracted from a block, with its type and (hex) hash. */

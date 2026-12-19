@@ -66,7 +66,7 @@ function chainNanos(value: TransactionTimestamp | undefined, field: string): big
 function signedWindow(base: TransactionTimeOptions, context?: TransactionContext) {
   const issued = chainNanos(base.timestamp, 'Base transaction timestamp');
   if (base.expiresAt === undefined) return { issued, deadline: issued + tenMinutes };
-  if (!supportsMultisigExpiry(context)) throw new Error('expiresAt requires a pinned compatible validator version (200044 or 200045)');
+  if (!supportsMultisigExpiry(context)) throw new Error('expiresAt requires a pinned compatible validator version (200044..200049)');
   const deadline = chainNanos(base.expiresAt, 'expiresAt');
   if (deadline < issued) throw new Error('expiresAt precedes the base transaction timestamp');
   return { issued, deadline };

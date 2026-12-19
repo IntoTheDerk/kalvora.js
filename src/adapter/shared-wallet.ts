@@ -9,11 +9,11 @@
  * @module adapter/shared-wallet
  */
 
-import bs58 from 'bs58';
+import { isWalletAddress } from '../shared/crypto/wallet-address.js';
 
 import { KALVORA_ACCOUNT_KINDS, KALVORA_TRANSACTION_RESULT_STATUS } from './constants.js';
 
-/** Kind of the connected account: a single Falcon key or a shared policy wallet. */
+/** Kind of the connected account: a single PQC key or a shared multisig wallet. */
 export type KalvoraAccountKind = typeof KALVORA_ACCOUNT_KINDS[keyof typeof KALVORA_ACCOUNT_KINDS];
 
 /** Status a shared wallet returns instead of a signature. */
@@ -61,15 +61,9 @@ export class SharedWalletApprovalRequiredError extends Error {
 
 const HEX_32 = /^[0-9a-f]{64}$/u;
 
-/** True for a canonical Base58 encoding of a 32-byte address. */
+/** True for a canonical Base58 encoding of a registered wallet address (32..1126 bytes). */
 export function isSharedWalletAddress(address: unknown): address is string {
-  if (typeof address !== 'string') return false;
-  try {
-    const decoded = bs58.decode(address);
-    return decoded.length === 32 && bs58.encode(decoded) === address;
-  } catch {
-    return false;
-  }
+  return typeof address === 'string' && isWalletAddress(address);
 }
 
 /** True when a wallet response carries a shared-wallet `status` instead of a signature. */

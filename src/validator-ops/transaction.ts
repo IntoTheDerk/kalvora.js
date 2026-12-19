@@ -285,7 +285,7 @@ function singleAddress(key?: PublicKey): Uint8Array {
   const address = key?.walletAddress;
   if (!key || !address || !isWalletAddressBytes(address) ||
       !bytesEqual(toBinary(PublicKeySchema, key), toBinary(PublicKeySchema, create(PublicKeySchema, { walletAddress: address })))) {
-    throw new Error('Validator roles require registered single-key wallet addresses without witnesses');
+    throw new Error('Validator roles require registered single-key wallet addresses without multisigSignatures');
   }
   return address;
 }
@@ -366,14 +366,13 @@ export async function sendValidatorRegistrationTXN(txn: ValidatorRegistration, g
   if (grpcConfig.transactionContext || base.publicKey?.walletAddress || signed.validator?.publicKey?.walletAddress || signed.generatedPublicKey?.walletAddress) {
     checkAssignment(signed);
     if (signed.register) {
-      if (signed.generatedSignatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED) {
-        if (!isCanonicalPqcSignature(signed.generatedSignatureAlgorithm, signed.generatedSignature)) {
-          throw new Error(signed.generatedSignatureAlgorithm === KEY_ALGORITHM.FN_DSA_1024
-            ? 'Expected a padded Falcon-1024 operational signature'
-            : `Expected canonical ${pqcAlgorithmName(signed.generatedSignatureAlgorithm)} operational signature`);
-        }
-      } else if (signed.generatedSignature.length !== 1280) {
-        throw new Error('Expected a padded Falcon-1024 operational signature');
+      if (!isSupportedKeyAlgorithm(signed.generatedSignatureAlgorithm)) {
+        throw new Error('ValidatorRegistration requires a supported 0x04 generatedSignatureAlgorithm');
+      }
+      if (!isCanonicalPqcSignature(signed.generatedSignatureAlgorithm, signed.generatedSignature)) {
+        throw new Error(signed.generatedSignatureAlgorithm === KEY_ALGORITHM.FN_DSA_1024
+          ? 'Expected a padded Falcon-1024 operational signature'
+          : `Expected canonical ${pqcAlgorithmName(signed.generatedSignatureAlgorithm)} operational signature`);
       }
     }
     assertRegisteredSubmission(signed);

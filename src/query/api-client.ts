@@ -45,6 +45,7 @@ import {
   DatabaseRequestSchema,
   DenominationRequestSchema,
   ItemRequestSchema,
+  MultisigsByMemberRequestSchema,
   NonceRequestSchema,
   PROPOSAL_TYPE,
   type ProposalDetailResponse,
@@ -65,9 +66,11 @@ import {
   type ContractFees,
   type InstrumentContract,
   type KeyAlgorithm,
+  type MultisigPolicy,
   type PreGovernance,
   type PublicKey,
-  type PublicKeyEntry
+  type PublicKeyEntry,
+  type WalletHash
 } from '../../proto/generated/txn_pb.js';
 import { NFTSchema, type NFT } from '../../proto/generated/validator_pb.js';
 import {
@@ -78,8 +81,13 @@ import {
   type Proposal
 } from '../../proto/generated/validator_pb.js';
 import {
+  MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE,
   buildBaseFeeRequest,
+  normalizeMemberWalletAddress,
   type BaseFeeRequestOptions,
+  type MultisigsByMemberList,
+  type MultisigsByMemberOptions,
+  type MultisigsByMemberPage,
   type RetiredAlgorithmsInfo,
   type WalletByPublicKeyInfo
 } from '../grpc/api/validator-api-client.js';
@@ -110,12 +118,26 @@ import { decodeBalanceNonceAddress, itemContractDatabaseKey, latin1ToBytes } fro
 // RESULT TYPES
 // ============================================================================
 
-export type { BaseFeeRequestOptions, RetiredAlgorithmsInfo, WalletByPublicKeyInfo };
+export type {
+  BaseFeeRequestOptions,
+  MultisigsByMemberList,
+  MultisigsByMemberOptions,
+  MultisigsByMemberPage,
+  RetiredAlgorithmsInfo,
+  WalletByPublicKeyInfo
+};
 
 /** Finalized Multi-PQC wallet identity returned by `GetSigningWallet`. */
 export interface MultiPqcSigningWallet {
   readonly merkleRoot: Uint8Array;
   readonly keys: readonly PublicKeyEntry[];
+}
+
+/** Finalized `0x05` tiered multisig identity returned by `GetSigningWallet`. */
+export interface MultisigSigningWallet {
+  readonly multisigPolicy: MultisigPolicy;
+  readonly multisigHash: WalletHash | undefined;
+  readonly multisigSalt: Uint8Array;
 }
 
 export function isMultiPqcWallet(
@@ -124,7 +146,7 @@ export function isMultiPqcWallet(
   return Boolean(
     response &&
     (response.keys.length > 0 || response.merkleRoot.length > 0) &&
-    response.identity.case !== 'policy'
+    response.multisigPolicy === undefined
   );
 }
 
@@ -133,6 +155,23 @@ export function getMultiPqcSigningWallet(
 ): MultiPqcSigningWallet | undefined {
   if (!isMultiPqcWallet(response)) return undefined;
   return { merkleRoot: response.merkleRoot, keys: response.keys };
+}
+
+export function isMultisigWallet(
+  response: SigningWalletResponse | undefined
+): response is SigningWalletResponse & { readonly multisigPolicy: MultisigPolicy } {
+  return response?.multisigPolicy !== undefined;
+}
+
+export function getMultisigSigningWallet(
+  response: SigningWalletResponse | undefined
+): MultisigSigningWallet | undefined {
+  if (!isMultisigWallet(response)) return undefined;
+  return {
+    multisigPolicy: response.multisigPolicy,
+    multisigHash: response.multisigHash,
+    multisigSalt: response.multisigSalt
+  };
 }
 
 /** Balance of one token in one wallet. */
@@ -488,15 +527,87 @@ export class KalvoraQueryClient {
   /** Finalized signing identity. An empty response means the wallet has not registered yet. */
   async getSigningWallet(address: string): Promise<SigningWalletResponse | undefined> {
     const response = await this.raw.getSigningWallet({ walletAddress: decodeWalletAddress(address) });
-    if (response.keys.length === 0 && response.merkleRoot.length === 0 && response.identity.case !== 'policy') {
+    if (response.keys.length === 0 && response.merkleRoot.length === 0 && response.multisigPolicy === undefined) {
       return undefined;
     }
     return response;
   }
 
-  /** Finalized Multi-PQC wallet record (`merkleRoot` and active `keys[]`), or `undefined` if unregistered/policy. */
+  /** Finalized Multi-PQC wallet record (`merkleRoot` and active `keys[]`), or `undefined` if unregistered/multisig. */
   async getMultiPqcSigningWallet(address: string): Promise<MultiPqcSigningWallet | undefined> {
     return getMultiPqcSigningWallet(await this.getSigningWallet(address));
+  }
+
+  /** Finalized `0x05` multisig wallet record (`multisigPolicy`, `multisigHash`, `multisigSalt`), or `undefined` if unregistered/single-wallet. */
+  async getMultisigSigningWallet(address: string): Promise<MultisigSigningWallet | undefined> {
+    return getMultisigSigningWallet(await this.getSigningWallet(address));
+  }
+
+  /** Paginated list of `0x05` multisig wallet addresses that include `memberAddress` in their current policy. */
+  async getMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    options: MultisigsByMemberOptions = {}
+  ): Promise<MultisigsByMemberPage> {
+    const rawMemberAddress = normalizeMemberWalletAddress(memberAddress);
+    const pageSize = options.pageSize ?? 0;
+    if (!Number.isInteger(pageSize) || pageSize < 0 || pageSize > MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE) {
+      throw new RangeError(`pageSize must be an integer between 0 and ${MAX_MULTISIGS_BY_MEMBER_PAGE_SIZE}`);
+    }
+    const response = await this.raw.getMultisigsByMember(create(MultisigsByMemberRequestSchema, {
+      memberAddress: rawMemberAddress,
+      pageSize,
+      pageCursor: options.pageCursor ?? new Uint8Array()
+    }));
+    const multisigAddresses = response.multisigAddresses.map(addr => addr.slice());
+    return {
+      multisigAddresses,
+      multisigAddressesBase58: multisigAddresses.map(addr => bs58.encode(addr)),
+      nextPageCursor: response.nextPageCursor,
+      hasMore: response.hasMore
+    };
+  }
+
+  /** Fetch all `0x05` multisig wallet addresses for `memberAddress` by following `nextPageCursor`. */
+  async listAllMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    pageSize = 100
+  ): Promise<MultisigsByMemberList> {
+    const rawMemberAddress = normalizeMemberWalletAddress(memberAddress);
+    const seen = new Set<string>();
+    const multisigAddresses: Uint8Array[] = [];
+    const multisigAddressesBase58: string[] = [];
+    let cursor: Uint8Array | undefined;
+    let lastCursorHex: string | undefined;
+
+    for (;;) {
+      const page = await this.getMultisigsByMember(rawMemberAddress, {
+        pageSize,
+        ...(cursor ? { pageCursor: cursor } : {})
+      });
+      for (let i = 0; i < page.multisigAddresses.length; i++) {
+        const raw = page.multisigAddresses[i];
+        const b58 = page.multisigAddressesBase58[i];
+        if (!raw || b58 === undefined) continue;
+        const hex = bytesToHex(raw);
+        if (!seen.has(hex)) {
+          seen.add(hex);
+          multisigAddresses.push(raw);
+          multisigAddressesBase58.push(b58);
+        }
+      }
+      if (!page.hasMore) break;
+      if (page.nextPageCursor.length === 0) {
+        throw new Error('GetMultisigsByMember returned hasMore=true with an empty nextPageCursor');
+      }
+      const nextHex = bytesToHex(page.nextPageCursor);
+      if (lastCursorHex !== undefined && nextHex === lastCursorHex) {
+        throw new Error('GetMultisigsByMember pagination cursor did not advance');
+      }
+      lastCursorHex = nextHex;
+      cursor = page.nextPageCursor;
+    }
+
+    return { multisigAddresses, multisigAddressesBase58 };
   }
 
   /** Look up wallet ownership and status (`active` vs permanently retired) by algorithm and raw public key. */
@@ -683,7 +794,7 @@ export class KalvoraQueryClient {
    * @param txnType - Transaction type to price
    * @param publicKey - Optional signer's public key (identifier string or protobuf)
    * @param additionalSigner - Optional sponsor or validator operational co-signer
-   * @param feeOptions - Optional Milestone 1 single-wallet algorithm/binding fee options
+   * @param feeOptions - Optional single-wallet, multisig, or multi-input `BaseFeeRequest` quoting options
    */
   async getBaseFee(
     txnType: TRANSACTION_TYPE,

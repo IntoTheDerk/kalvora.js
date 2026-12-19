@@ -21,8 +21,11 @@ describe('v47 signed timestamps', () => {
   it('accepts an explicit deadline only for known versions of the pinned chain', () => {
     const pin = pinNetwork('protonet', 'kal_proto', '11'.repeat(32), 200044);
     expect(supportsMultisigExpiry(pin.grpc.transactionContext)).toBe(true);
-    for (const validatorVersion of [200043, 200046, 47]) {
+    for (const validatorVersion of [200043, 200050, 47]) {
       expect(() => buildTransactionTimes({ timestamp, expiresAt }, { ...context, validatorVersion })).toThrow('compatible');
+    }
+    for (const validatorVersion of [200044, 200045, 200046, 200048, 200049]) {
+      expect(supportsMultisigExpiry({ ...context, validatorVersion })).toBe(true);
     }
     configureTransactionContext(context);
     try {

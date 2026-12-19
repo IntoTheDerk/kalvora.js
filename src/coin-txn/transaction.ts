@@ -38,6 +38,7 @@ import type {
 } from '../../proto/generated/txn_pb.js';
 import { getNonces } from '../api/handler/nonce/service.js';
 import { decodeRecipientAddress, generateAddressFromPublicKey, sanitizeAndDecodeAddress } from '../shared/crypto/address-utils.js';
+import { deriveMultisigAddressV2 } from '../shared/crypto/multisig-policy.js';
 import { isSupportedKeyAlgorithm, KEY_ALGORITHM, type SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import { UniversalFeeCalculator, type BaseFeeCalculationDetails, type FeeConfig, type FeeConfigHelper } from '../shared/fee-calculators/universal-fee-calculator.js';
 import { logger } from '../shared/monitoring/index.js';
@@ -58,7 +59,6 @@ import type {
   CoinTXNOutput,
   GRPCConfig
 } from '../types/index.js';
-import { derivePolicyAddress } from '../wallet-registration/policy.js';
 
 // ============================================================================
 // TYPES
@@ -459,7 +459,11 @@ export async function createCoinTXN(
 ): Promise<CoinTXN> {
   const buildInputs = inputs.map(({ signer, privateKey: _privateKey, ...input }) => {
     if (!signer) return input;
-    const address = 'policy' in signer ? bs58.encode(derivePolicyAddress(signer.policy, signer.walletHash)) : signer.walletAddress;
+    const address = 'policy' in signer
+      ? (input.publicKey ?? (signer.salt !== undefined
+        ? bs58.encode(deriveMultisigAddressV2(signer.policy, signer.salt, signer.walletHash))
+        : undefined))
+      : signer.walletAddress;
     if (!address || input.allowanceAddress || (input.publicKey && input.publicKey !== address)) throw new Error('Coin input requires its selected signer address');
     const algo = 'policy' in signer ? undefined : signer.algorithm;
     return { ...input, publicKey: address, ...(algo !== undefined && { signatureAlgorithm: algo }) };

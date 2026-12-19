@@ -32,7 +32,7 @@ export function supportsMultisigExpiry(context?: TransactionContext): boolean {
       version = configuredValidatorVersion;
     }
   }
-  return version === 200044 || version === 200045;
+  return version !== undefined && version >= 200044 && version <= 200049;
 }
 
 function parseChainId(value: TransactionContext['chainId']): Uint8Array {
@@ -60,6 +60,8 @@ const TYPES: Readonly<Record<string, TRANSACTION_TYPE>> = {
   WalletRegistration: TRANSACTION_TYPE.REGISTER_WALLET_TYPE,
   ActivateWalletKeyTXN: TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE,
   UpdateWalletKeysTXN: TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE,
+  MultisigWalletRegistration: TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE,
+  UpdateMultisigTXN: TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE,
   ValidatorHeartbeat: TRANSACTION_TYPE.VALIDATOR_HEARTBEAT_TYPE,
   ProposalResult: TRANSACTION_TYPE.PROPOSAL_RESULT_TYPE,
   DelegatedTXN: TRANSACTION_TYPE.DELEGATED_VOTING_TYPE,

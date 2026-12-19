@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import contractVectors from '../../../docs/kalvora-js-protocol-handoff-2026-11-25/kal_validator/test/contract_id_vectors.json';
 import {
   CREATOR_AUTHORIZATION,
   CREATOR_KEY_ALGORITHM,
@@ -14,6 +13,8 @@ import {
   isCanonicalContractId,
   kalvDigestHex
 } from '../contract-id.js';
+
+import contractVectors from './fixtures/contract_id_vectors.json';
 
 describe('genesis contract IDs', () => {
   it('matches the live KALV digest and Base58 ID', () => {

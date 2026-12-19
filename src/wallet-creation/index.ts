@@ -61,6 +61,7 @@ export {
 } from './constants.js';
 
 export * from './pqc.js';
+export * from '../shared/crypto/multisig-policy.js';
 export * from '../shared/crypto/pqc-algorithms.js';
 export * from '../shared/crypto/wallet-address.js';
 export * from '../shared/crypto/wallet-merkle.js';

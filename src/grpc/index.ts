@@ -16,6 +16,9 @@ export {
   buildBaseFeeRequest,
   createValidatorAPIClient,
   type BaseFeeRequestOptions,
+  type MultisigsByMemberList,
+  type MultisigsByMemberOptions,
+  type MultisigsByMemberPage,
   type RetiredAlgorithmsInfo,
   type ValidatorAPIClient,
   type WalletByPublicKeyInfo

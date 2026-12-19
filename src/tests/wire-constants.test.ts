@@ -141,11 +141,22 @@ describe('Multi-PQC Milestone 1 protocol constants', () => {
     expect(sdk.TRANSACTION_TYPE.REGISTER_WALLET_TYPE).toBe(25);
     expect(sdk.TRANSACTION_TYPE.ACTIVATE_WALLET_KEY_TYPE).toBe(26);
     expect(sdk.TRANSACTION_TYPE.UPDATE_WALLET_KEYS_TYPE).toBe(27);
+    expect(sdk.TRANSACTION_TYPE.REGISTER_MULTISIG_TYPE).toBe(28);
+    expect(sdk.TRANSACTION_TYPE.UPDATE_MULTISIG_TYPE).toBe(29);
     expect(sdk.MAX_AUTH_BYTES).toBe(512 * 1024);
     expect(sdk.MAX_CPU_VERIFICATION_WEIGHT).toBe(128);
-    expect(sdk.MAX_VERIFICATIONS).toBe(64);
+    expect(sdk.MAX_VERIFICATIONS).toBe(128);
     expect(sdk.MAX_VERIFICATION_BYTES).toBe(8 * 1024 * 1024);
     expect(sdk.MAX_COIN_SLOTS).toBe(64);
+    expect(sdk.MAX_TYPED_WIRE_FIELDS).toBe(4608);
+    expect(sdk.MULTISIG_DOMAIN_V2).toBe('KAL_MULTISIG_V2');
+    expect(sdk.MULTISIG_DERIVATION_VERSION).toBe(2);
+    expect(sdk.MULTISIG_SALT_BYTES).toBe(32);
+    expect(sdk.MAX_MULTISIG_TIERS).toBe(128);
+    expect(sdk.MAX_MULTISIG_MEMBERS).toBe(128);
+    expect(sdk.MAX_MULTISIG_COMBINATIONS).toBe(128);
+    expect(sdk.MAX_MULTISIG_TOTAL_REQUIREMENTS).toBe(1024);
+    expect(sdk.MAX_MULTISIG_POLICY_BYTES).toBe(131_072);
     expect(sdk.WALLET_HASH).toEqual({
       BLAKE3_256: 1, BLAKE3_512: 2, BLAKE3_1024: 3, BLAKE3_2048: 4, BLAKE3_4096: 5, BLAKE3_9001: 6,
       SHA3_256: 7, SHA3_512: 8, SHAKE256_1024: 9, SHAKE256_2048: 10, SHAKE256_4096: 11

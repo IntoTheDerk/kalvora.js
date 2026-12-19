@@ -13,10 +13,12 @@ export type SigningKey = TransactionSigner | string;
 export function proofLayoutForSigner(key: SigningKey): SignerProofLayout | undefined {
   if (typeof key === 'string') return undefined;
   if (!('policy' in key)) return key.algorithm;
-  return key.members.map(({ slot, signer }) => {
-    const algo = signer.algorithm;
-    if (algo === undefined) throw new Error('Policy fee quotes require the signing algorithm for each selected slot');
-    return { slot, algorithm: algo };
+  return key.members.map(member => {
+    const algo = member.algorithm;
+    if (algo === undefined || !member.walletAddress) {
+      throw new Error('Multisig fee quotes require walletAddress and algorithm for each participating member');
+    }
+    return { walletAddress: member.walletAddress, algorithm: algo };
   });
 }
 
@@ -31,7 +33,7 @@ export function optionsForSigner<T extends { grpcConfig?: GRPCConfig; proofLayou
   options: T, key: SigningKey
 ): T {
   if (typeof key === 'string') return options;
-  const chainId = 'policy' in key ? key.members[0]?.signer.chainId : key.chainId;
+  const chainId = 'policy' in key ? key.members[0]?.chainId : key.chainId;
   const owner = options.proofLayout?.owner ?? proofLayoutForSigner(key);
   return {
     ...options,

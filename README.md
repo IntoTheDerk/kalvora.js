@@ -46,7 +46,7 @@ or any signer you write.
 
 | | |
 |---|---|
-| **Wallets** | Falcon-1024 (NIST Security Level 5; Falcon-512 disabled), independent address hash selection and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
+| **Wallets** | Multi-PQC (`0x04`) and tiered multisig (`0x05 KAL_MULTISIG_V2`) wallets across FN-DSA, ML-DSA, and SLH-DSA algorithms, independent address hash selection, and restorable key backups. Available on its own as `kalvora.js/wallet`, with no network code. |
 | **Transactions** | Typed `build → sign → send` for every protocol transaction type: coin transfers, minting, contracts, items (NFT/SBT), governance proposals and votes, allowances, delegated voting, compliance, revoke, expense ratios, smart contracts and validator operations. |
 | **Queries** | `KalvoraQueryClient` for every client-facing read RPC (balances, nonces, contracts, fees, supply, blocks, proposals, smart-contract events), plus validator and guardian clients. Amounts are `bigint`s; failures are structured `KalvoraRpcError`s. |
 | **Workflows** | `KalvoraClient.submitAndWait`, offline and deterministic building, external signers, wallet adapters (injected provider, deep links, WalletConnect v2). |
@@ -242,7 +242,7 @@ strings shared with wallet apps are exported as constants
 | [Falcon HD account recovery](./docs/guides/falcon-hd.md) | Default v2 derivation, v1 preview recovery, public test vectors and account discovery |
 | [Historical HD derivation](./docs/guides/hd-derivation.md) | Exact key derivation for Ed25519 (SLIP-0010) and Ed448, reference vectors |
 | [Transactions](./docs/guides/transactions.md) | Every transaction type, required permissions, shared options |
-| [V47 multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared payment once, collect proofs across sessions and reconcile the signed result |
+| [Multisig deadlines](./docs/guides/v47-multisig-expiry.md) | Prepare a shared `0x05` multisig transaction once, collect member proofs across sessions, and reconcile the signed result |
 | [Contract IDs](./docs/guides/contract-ids.md) | Checksummed Base58 ids, genesis ids, deriving an id while creating a contract |
 | [Querying](./docs/guides/querying.md) | Query clients, blocks, results, events, guardian payloads, raw access |
 | [Proposals](./src/proposal/README.md) | Text proposals and proposals that execute a coin transfer |

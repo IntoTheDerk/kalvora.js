@@ -264,7 +264,7 @@ export interface MultipleWalletOptions extends WalletOptions {
  * CoinTXN input object
  */
 export interface CoinTXNInput {
-  /** Registered single-key wallet or policy witnesses for this authorization slot. */
+  /** Registered wallet address or `0x05` multisig signatures for this authorization slot. */
   signer?: import('../sign/finalize.js').TransactionSigner;
   /** Private key in base58 format */
   privateKey?: string; // should be specifed if not an allowance

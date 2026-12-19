@@ -3,12 +3,12 @@
  *
  * All signing workflows for Kalvora transactions in one place.
  *
- * ## Standard Transactions (Vote, Contract, SmartContract, Registration, Key Lifecycle)
- * - `signAndFinalize(txn, signer)` — sign with any KalvoraSigner
+ * ## Standard Transactions (Vote, Contract, SmartContract, Registration, Key Lifecycle, Multisig)
+ * - `signAndFinalize(txn, signer)` — sign with any KalvoraSigner or MultisigSigner
  * - `signWithKey(txn, privateKey, publicKeyId)` — sign with a private key
  *
  * ## CoinTXN (multi-input)
- * - `signCoinTXN(txn, signers[])` — sign with KalvoraSigner instances
+ * - `signCoinTXN(txn, signers[])` — sign with KalvoraSigner or MultisigSigner instances
  * - `signCoinTXNWithKeys(txn, keys[])` — sign with private key pairs
  *
  * @module sign/finalize
@@ -21,19 +21,27 @@ import {
   ActivateWalletKeyTXNSchema,
   CoinTXNSchema,
   FeePayerSchema,
+  MultisigSignatureSchema,
+  MultisigWalletRegistrationSchema,
+  UpdateMultisigTXNSchema,
   UpdateWalletKeysTXNSchema,
+  ValidatorRegistrationSchema,
   WalletRegistrationSchema,
-  WalletWitnessSchema,
   type BaseTXN,
   type CoinTXN,
   type KeyAlgorithm,
+  type MultisigSignature,
   type PublicKey,
-  type UpdateWalletKeysTXN,
-  type WalletHash,
-  type WalletPolicy
+  type UpdateWalletKeysTXN
 } from '../../proto/generated/txn_pb.js';
 import { getSchemaForTypeName } from '../adapter/serialization.js';
 import { decodePqcPublicKey } from '../adapter/signing-account.js';
+import {
+  deriveMultisigAddressV2,
+  encodeCanonicalMultisigPolicy,
+  evaluateMultisigPolicy,
+  sortMultisigSignatures
+} from '../shared/crypto/multisig-policy.js';
 import {
   isCanonicalPqcPublicKey,
   isCanonicalPqcSignature,
@@ -52,21 +60,18 @@ import {
 } from '../shared/crypto/wallet-merkle.js';
 import { assertTransactionTimeBounds } from '../shared/tx/expiry.js';
 import { bytesEqual } from '../shared/utils/byte-utils.js';
-import { derivePolicyAddress, policyAllowsExpiry, policyAuthorization } from '../wallet-registration/policy.js';
+import {
+  fromProtoMultisigPolicy,
+  type MultisigSigner
+} from '../wallet-registration/multisig.js';
 import { createSignedDirectKeyBinding, type DirectKeyBindingCredential } from '../wallet-registration/update-keys.js';
 
 import { assertTransactionContext, type TransactionContext } from './context.js';
 import { allowsFeePayer, assertAuthenticationBudget } from './resources.js';
 import type { KalvoraSigner } from './signer.js';
 
-export interface PolicySigner {
-  policy: WalletPolicy;
-  walletHash: WalletHash;
-  /** Participating registered single-key wallets, in ascending permanent slot order. */
-  members: readonly { slot: number; signer: KalvoraSigner }[];
-}
-
-export type TransactionSigner = KalvoraSigner | PolicySigner;
+export type { MultisigSigner };
+export type TransactionSigner = KalvoraSigner | MultisigSigner;
 
 export function resolveSignerAlgorithm(signer: KalvoraSigner): SupportedKeyAlgorithm {
   if (!isSupportedKeyAlgorithm(signer.algorithm)) {
@@ -75,12 +80,21 @@ export function resolveSignerAlgorithm(signer: KalvoraSigner): SupportedKeyAlgor
   return signer.algorithm;
 }
 
-function qualifyingSigner(signer: TransactionSigner | null): boolean {
-  return !!signer && 'policy' in signer && policyAuthorization(signer.policy, signer.members.map(m => m.slot)) === 'multisig';
+function qualifyingMultisigSigner(signer: TransactionSigner | null): boolean {
+  if (!signer || !('policy' in signer)) return false;
+  const addresses = signer.members
+    .map(member => member.walletAddress ? decodeWalletAddress(member.walletAddress) : undefined)
+    .filter((addr): addr is Uint8Array => addr !== undefined);
+  if (addresses.length !== signer.members.length) return false;
+  try {
+    return evaluateMultisigPolicy(signer.policy, addresses).qualifiesForExpiry;
+  } catch {
+    return false;
+  }
 }
 
 function signingContext(signer: TransactionSigner, supplied?: TransactionContext): TransactionContext | undefined {
-  const pin = 'policy' in signer ? signer.members[0]?.signer.chainId : signer.chainId;
+  const pin = 'policy' in signer ? signer.members[0]?.chainId : signer.chainId;
   return supplied ?? (pin ? { chainId: pin } : undefined);
 }
 
@@ -140,38 +154,63 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
   return signature;
 }
 
-async function signRegistered(key: PublicKey, signer: TransactionSigner, bytes: Uint8Array, chainId: Uint8Array, requireKey: boolean) {
+async function signRegistered(
+  key: PublicKey,
+  signer: TransactionSigner,
+  bytes: Uint8Array,
+  chainId: Uint8Array,
+  requireKey: boolean
+): Promise<{
+  signature: Uint8Array | undefined;
+  multisigSignatures: MultisigSignature[];
+  qualifiesForExpiry: boolean;
+}> {
   if (!key.walletAddress || key.single.length || key.multi || key.governanceAuth !== undefined || key.smartContractAuth !== undefined || key.parentContract !== undefined) {
     throw new Error('Expected a registered wallet address identity');
   }
-  if (!('policy' in signer)) return { signature: await singleProof(signer, key.walletAddress, bytes, chainId, requireKey), witnesses: [], multisig: false };
-  const { policy, walletHash, members } = signer;
-  if (bs58.encode(derivePolicyAddress(policy, walletHash)) !== bs58.encode(key.walletAddress)) throw new Error('Policy does not match signer address');
-  const authorization = policyAuthorization(policy, members.map(m => m.slot));
-  if (!authorization) {
-    throw new Error('Selected witnesses do not satisfy a policy pattern');
+  if (!('policy' in signer)) {
+    return {
+      signature: await singleProof(signer, key.walletAddress, bytes, chainId, requireKey),
+      multisigSignatures: [],
+      qualifiesForExpiry: false
+    };
   }
-  const seen = new Set<string>();
-  const witnesses = await Promise.all(members.map(async ({ slot, signer: memberSigner }) => {
-    const member = policy.members[slot];
-    if (!member) throw new Error('Unknown policy member slot');
-    let normalizedSigner = memberSigner;
-    if (requireKey || memberSigner.algorithm === undefined) {
-      const decoded = memberSigner.rawPublicKey
-        ? { rawPublicKey: memberSigner.rawPublicKey, algorithm: memberSigner.algorithm ?? KEY_ALGORITHM.FN_DSA_1024 }
-        : decodePqcPublicKey(memberSigner.publicKey, memberSigner.algorithm);
-      if (requireKey) {
-        const encoded = bs58.encode(decoded.rawPublicKey);
-        if (seen.has(encoded)) throw new Error('Policy members must control distinct Falcon keys');
-        seen.add(encoded);
-      }
-      if (memberSigner.algorithm === undefined) {
-        normalizedSigner = { ...memberSigner, algorithm: decoded.algorithm };
-      }
-    }
-    return create(WalletWitnessSchema, { slot, signature: await singleProof(normalizedSigner, member.walletAddress, bytes, chainId, requireKey) });
+  const { policy, members, salt, walletHash } = signer;
+  encodeCanonicalMultisigPolicy(policy);
+  if (salt !== undefined && !bytesEqual(deriveMultisigAddressV2(policy, salt, walletHash), key.walletAddress)) {
+    throw new Error('Multisig policy and salt do not derive signer address');
+  }
+
+  const signerAddresses = members.map(member => {
+    if (!member.walletAddress) throw new Error('Each multisig member signer must supply walletAddress');
+    return decodeWalletAddress(member.walletAddress);
+  });
+  const preEval = evaluateMultisigPolicy(policy, signerAddresses);
+  if (!preEval.satisfied) {
+    throw new Error('Selected multisig signers do not satisfy any policy combination');
+  }
+
+  const rawEntries = await Promise.all(members.map(async (memberSigner, index) => {
+    const memberAddress = signerAddresses[index] as Uint8Array;
+    const signatureAlgorithm = resolveSignerAlgorithm(memberSigner);
+    const signature = await singleProof(memberSigner, memberAddress, bytes, chainId, requireKey);
+    return create(MultisigSignatureSchema, {
+      walletAddress: memberAddress,
+      signatureAlgorithm,
+      signature
+    });
   }));
-  return { signature: undefined, witnesses, multisig: authorization === 'multisig' };
+
+  const sorted = sortMultisigSignatures(rawEntries);
+  const evaluation = evaluateMultisigPolicy(policy, sorted.map(entry => entry.walletAddress));
+  if (!evaluation.satisfied) {
+    throw new Error('Selected multisig signatures do not satisfy any policy combination');
+  }
+  return {
+    signature: undefined,
+    multisigSignatures: sorted,
+    qualifiesForExpiry: evaluation.qualifiesForExpiry
+  };
 }
 
 /** Require the same treasury on the Coin base and governance-authorized inputs. */
@@ -191,6 +230,7 @@ function checkExpiryEnvelope(txn: { $typeName?: string; base?: BaseTXN }, contex
   if (!txn.base?.expiresAt) return;
   assertTransactionTimeBounds(txn.base, context);
   if (txn.$typeName === 'kal_txn.ValidatorRegistration' ||
+      txn.$typeName === 'kal_txn.WalletRegistration' ||
       txn.$typeName === 'kal_txn.ActivateWalletKeyTXN' ||
       txn.$typeName === 'kal_txn.UpdateWalletKeysTXN' ||
       (!txn.base.publicKey?.walletAddress && txn.$typeName !== 'kal_txn.CoinTXN')) {
@@ -198,7 +238,7 @@ function checkExpiryEnvelope(txn: { $typeName?: string; base?: BaseTXN }, contex
   }
 }
 
-/** Attach a sponsor's proof after the owner's single signature or policy witnesses. */
+/** Attach a single 0x04 sponsor's proof after the owner's single signature or multisigSignatures. */
 export async function countersignTransaction<T extends Message & { base?: BaseTXN }>(
   txn: T, sponsor: KalvoraSigner, nonce: bigint, context?: TransactionContext
 ): Promise<T> {
@@ -263,7 +303,7 @@ function prepareBaseForSigning(txn: { $typeName?: string; base?: BaseTXN }, cont
   delete txn.base.signature;
   delete txn.base.hash;
   delete txn.base.feePayer;
-  if (txn.base.publicKey) txn.base.publicKey.witnesses = [];
+  if (txn.base.publicKey) txn.base.publicKey.multisigSignatures = [];
   if (txn.base.publicKey?.multi) txn.base.publicKey.multi.signatures = [];
   if (txn.$typeName === 'kal_txn.ValidatorRegistration') {
     (txn as unknown as { generatedSignature: Uint8Array }).generatedSignature = new Uint8Array(0);
@@ -276,6 +316,9 @@ export function getTransactionSigningBytes<T extends Message & { base?: BaseTXN 
   const schema = getSchemaForTypeName(txn.$typeName);
   if (!schema) throw new Error(`Unsupported transaction type: ${txn.$typeName}`);
   const copy = clone(schema, txn) as T;
+  if (copy.$typeName === 'kal_txn.CoinTXN' && copy.base?.publicKey?.multisigSignatures.length) {
+    throw new Error('CoinTXN base.publicKey.multisigSignatures must be empty');
+  }
   prepareBaseForSigning(copy, context);
   if (copy.$typeName === 'kal_txn.CoinTXN') {
     const coin = copy as unknown as CoinTXN;
@@ -284,7 +327,7 @@ export function getTransactionSigningBytes<T extends Message & { base?: BaseTXN 
     }
     coin.auth.signature = [];
     for (const key of coin.auth.publicKey) {
-      key.witnesses = [];
+      key.multisigSignatures = [];
       if (key.multi) key.multi.signatures = [];
     }
     governanceCoinAuthority(coin);
@@ -293,36 +336,41 @@ export function getTransactionSigningBytes<T extends Message & { base?: BaseTXN 
   return messageToBytes(copy);
 }
 
-/** Sponsor approval covers the user signature plus the sponsor key, nonce, and algorithm. */
+/** Sponsor approval covers the user signature plus the single 0x04 sponsor key, nonce, and algorithm. */
 export function getSponsorSigningBytes<T extends Message & { base?: BaseTXN }>(txn: T, context?: TransactionContext): Uint8Array {
   assertTransactionContext(txn, context);
   checkExpiryEnvelope(txn, context);
-  if (txn.base?.expiresAt && (txn.base.publicKey?.witnesses.length ?? 0) < 2) throw new Error('A sponsor cannot authorize explicit expiry');
-  if (txn.base?.expiresAt && isMessage(txn, WalletRegistrationSchema)) {
+  if (txn.base?.expiresAt && (txn.base.publicKey?.multisigSignatures.length ?? 0) < 2) {
+    throw new Error('A sponsor cannot authorize explicit expiry');
+  }
+  if (txn.base?.expiresAt && isMessage(txn, MultisigWalletRegistrationSchema)) {
     const owner = txn.base.publicKey;
-    if (txn.identity.case !== 'policy' || !owner?.walletAddress ||
-        !bytesEqual(derivePolicyAddress(txn.identity.value, txn.walletHash), owner.walletAddress) ||
-        !policyAllowsExpiry(txn.identity.value, owner.witnesses.map(w => w.slot))) {
+    if (!owner?.walletAddress || !txn.policy ||
+        !bytesEqual(deriveMultisigAddressV2(fromProtoMultisigPolicy(txn.policy), txn.salt, txn.walletHash), owner.walletAddress) ||
+        !evaluateMultisigPolicy(fromProtoMultisigPolicy(txn.policy), owner.multisigSignatures.map(s => s.walletAddress)).qualifiesForExpiry) {
       throw new Error('Sponsored registration requires a qualifying multisig owner for explicit expiry');
     }
   }
   if (!allowsFeePayer(txn.$typeName)) {
     throw new Error('This transaction type cannot use base.feePayer sponsorship');
   }
-  const hasUserSignature = txn.base?.signature?.length || txn.base?.publicKey?.witnesses.length || txn.base?.publicKey?.multi?.signatures.some(signature => signature.length > 0);
+  const hasUserSignature = txn.base?.signature?.length || txn.base?.publicKey?.multisigSignatures.length ||
+    txn.base?.publicKey?.multi?.signatures.some(signature => signature.length > 0);
   const payer = txn.base?.feePayer;
   if (txn.base?.publicKey?.walletAddress) {
     assertAuthenticationBudget(txn);
     const key = payer?.publicKey;
-    if (!key?.walletAddress || key.single.length || key.multi || key.governanceAuth || key.smartContractAuth || key.parentContract !== undefined ||
+    if (!key?.walletAddress || key.single.length || key.multi || key.multisigSignatures.length ||
+        key.governanceAuth || key.smartContractAuth || key.parentContract !== undefined ||
         bs58.encode(key.walletAddress) === bs58.encode(txn.base.publicKey.walletAddress)) {
-      throw new Error('Sponsor must use a distinct registered single-key wallet address');
+      throw new Error('Sponsor must use a distinct registered single 0x04 wallet address');
     }
-    if (payer && payer.signatureAlgorithm !== KEY_ALGORITHM.UNSPECIFIED && !isSupportedKeyAlgorithm(payer.signatureAlgorithm)) {
+    if (payer && (!isSupportedKeyAlgorithm(payer.signatureAlgorithm))) {
       throw new Error('Sponsor signatureAlgorithm must be a supported KeyAlgorithm');
     }
   }
-  if (!(payer?.publicKey?.walletAddress?.length || payer?.publicKey?.single.length) || !hasUserSignature || payer.nonce <= 0n || payer.publicKey.witnesses.length) {
+  if (!(payer?.publicKey?.walletAddress?.length || payer?.publicKey?.single.length) ||
+      !hasUserSignature || payer.nonce <= 0n || payer.publicKey.multisigSignatures.length) {
     throw new Error('Sponsor signing requires a user-signed transaction and a single-key feePayer with its nonce');
   }
   const schema = getSchemaForTypeName(txn.$typeName);
@@ -370,9 +418,14 @@ export async function signAndFinalize<T extends { base?: BaseTXN }>(
     const original = toBinary(schema, message);
     const base = prepareBaseForSigning(copy, selected);
     if (!base.publicKey) throw new Error('Missing signer identity');
-    if (base.expiresAt && !qualifyingSigner(signer)) throw new Error('Explicit expiry requires a qualifying multisig owner');
+    if (base.expiresAt && !qualifyingMultisigSigner(signer)) {
+      throw new Error('Explicit expiry requires a qualifying >= 2-signer multisig owner');
+    }
 
     if (!('policy' in signer)) {
+      if (isMessage(copy, MultisigWalletRegistrationSchema) || isMessage(copy, UpdateMultisigTXNSchema)) {
+        throw new Error('Multisig transactions require a MultisigSigner');
+      }
       const algorithm = resolveSignerAlgorithm(signer);
       base.signatureAlgorithm = algorithm;
 
@@ -417,24 +470,38 @@ export async function signAndFinalize<T extends { base?: BaseTXN }>(
         }
       }
     } else {
+      if (isMessage(copy, WalletRegistrationSchema) ||
+          isMessage(copy, ActivateWalletKeyTXNSchema) ||
+          isMessage(copy, UpdateWalletKeysTXNSchema) ||
+          isMessage(copy, ValidatorRegistrationSchema)) {
+        throw new Error(`${copy.$typeName} requires a single 0x04 KalvoraSigner`);
+      }
       base.signatureAlgorithm = KEY_ALGORITHM.UNSPECIFIED;
-      if (isMessage(copy, WalletRegistrationSchema)) {
-        const identity = copy.identity;
-        if (identity.case !== 'policy' ||
-            !bytesEqual(derivePolicyAddress(identity.value, copy.walletHash), base.publicKey.walletAddress ?? new Uint8Array())) {
-          throw new Error('Invalid policy registration proof');
+      if (isMessage(copy, MultisigWalletRegistrationSchema)) {
+        if (!copy.policy) throw new Error('MultisigWalletRegistration requires a policy');
+        const protoPolicy = fromProtoMultisigPolicy(copy.policy);
+        if (!bytesEqual(encodeCanonicalMultisigPolicy(signer.policy), encodeCanonicalMultisigPolicy(protoPolicy)) ||
+            !bytesEqual(deriveMultisigAddressV2(protoPolicy, copy.salt, copy.walletHash), base.publicKey.walletAddress ?? new Uint8Array())) {
+          throw new Error('Invalid MultisigWalletRegistration policy or address');
         }
+      } else if (isMessage(copy, UpdateMultisigTXNSchema)) {
+        if (!copy.policy) throw new Error('UpdateMultisigTXN requires a replacement policy');
+        fromProtoMultisigPolicy(copy.policy);
       }
     }
 
     const bytes = getTransactionSigningBytes(copy, selected);
     const proof = await signRegistered(base.publicKey, signer, bytes, base.chainId, !!base.expiresAt);
-    if (base.expiresAt && !proof.multisig) throw new Error('Explicit expiry requires a qualifying multisig owner');
-    if (isMessage(copy, WalletRegistrationSchema) && copy.identity.case === 'policy' && !proof.witnesses.length) {
-      throw new Error('Invalid policy registration proof');
+    if (base.expiresAt && !proof.qualifiesForExpiry) {
+      throw new Error('Explicit expiry requires >= 2 valid signers and a satisfied >= 2-signer combination');
+    }
+    if ((isMessage(copy, MultisigWalletRegistrationSchema) || isMessage(copy, UpdateMultisigTXNSchema)) &&
+        !proof.multisigSignatures.length) {
+      throw new Error('Multisig transaction requires multisigSignatures');
     }
     if (proof.signature) base.signature = proof.signature;
-    base.publicKey.witnesses = proof.witnesses;
+    else delete base.signature;
+    base.publicKey.multisigSignatures = proof.multisigSignatures;
     finalizeTransactionHash(copy, selected);
     assertUnchanged(original, toBinary(schema, message));
     Object.assign(txn, copy);
@@ -569,6 +636,7 @@ export async function signCoinTXN(
   const selected = signingContext(first, context);
   if (txn.auth?.publicKey.some(key => key.walletAddress)) {
     if (txn.base.feePayer) throw new Error('Coin sponsorship uses a zero-amount authorization input');
+    if (txn.base.publicKey?.multisigSignatures.length) throw new Error('CoinTXN base.publicKey.multisigSignatures must be empty');
     if (signers.length !== txn.auth.publicKey.length) throw new Error('Coin requires one signer per authorization slot');
     const copy = clone(CoinTXNSchema, txn);
     const original = toBinary(CoinTXNSchema, txn);
@@ -576,8 +644,8 @@ export async function signCoinTXN(
     const auth = copy.auth;
     if (!auth) throw new Error('Coin requires authorization slots');
     const authority = governanceCoinAuthority(copy);
-    if (copy.base?.expiresAt && !signers.some((signer, i) => auth.publicKey[i]?.walletAddress && qualifyingSigner(signer))) {
-      throw new Error('Explicit expiry requires a qualifying multisig Coin input');
+    if (copy.base?.expiresAt && !signers.some((signer, i) => auth.publicKey[i]?.walletAddress && qualifyingMultisigSigner(signer))) {
+      throw new Error('Explicit expiry requires a qualifying >= 2-signer multisig Coin input');
     }
 
     const signatureAlgorithms: KeyAlgorithm[] = auth.publicKey.map((key, i) => {
@@ -596,20 +664,24 @@ export async function signCoinTXN(
     });
     if (signatureAlgorithms.some(algo => algo !== KEY_ALGORITHM.UNSPECIFIED)) {
       auth.signatureAlgorithm = signatureAlgorithms;
+    } else {
+      auth.signatureAlgorithm = [];
     }
 
     const txnBytes = getTransactionSigningBytes(copy, selected);
     const proofs = await Promise.all(auth.publicKey.map((key, i) => {
       const signer = signers[i];
       if (authority && key.governanceAuth !== undefined && signer === null) {
-        return { signature: undefined, witnesses: [], multisig: false };
+        return { signature: undefined, multisigSignatures: [], qualifiesForExpiry: false };
       }
       if (!signer) throw new Error(`Missing signer at index ${i}`);
       return signRegistered(key, signer, txnBytes, chainId, !!copy.base?.expiresAt);
     }));
-    if (copy.base?.expiresAt && !proofs.some(proof => proof.multisig)) throw new Error('Explicit expiry requires a qualifying multisig Coin input');
+    if (copy.base?.expiresAt && !proofs.some(proof => proof.qualifiesForExpiry)) {
+      throw new Error('Explicit expiry requires a qualifying >= 2-signer multisig Coin input');
+    }
     auth.signature = proofs.map(proof => proof.signature ?? new Uint8Array());
-    auth.publicKey.forEach((key, i) => { key.witnesses = proofs[i]?.witnesses ?? []; });
+    auth.publicKey.forEach((key, i) => { key.multisigSignatures = proofs[i]?.multisigSignatures ?? []; });
     finalizeTransactionHash(copy, selected);
     assertUnchanged(original, toBinary(CoinTXNSchema, txn));
     Object.assign(txn, copy);

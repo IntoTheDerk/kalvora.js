@@ -21,50 +21,48 @@ The version 3 backup contains **unencrypted secret material**. Store it in the e
 
 For a chain transaction, resolve the current wire context from the operator’s authenticated indexer and supply it to the builder and signer. An address can receive funds before registration. After registration finalizes at height H, spending, sponsoring, and safe-send eligibility begin at H+1. Track balances and nonces per selected address when a Merkle root uses several hashes.
 
-## Shared wallets
+## Shared `0x05` multisig wallets (`KAL_MULTISIG_V2`)
 
-Exchange Base58 Multi-PQC single-key wallet addresses or public keys. Each member registers their wallet before the group submits its shared policy. Creation sorts keys by raw member address with each key’s class assignment attached. A numeric threshold selects a single class and retains the original M-of-N address format.
+Exchange registered Base58 `0x04` member wallet addresses. Each member registers their `0x04` wallet before the group submits `MultisigWalletRegistration` (`REGISTER_MULTISIG_TYPE = 28`). Tiered policies group unique member addresses into sorted tiers and combine tier requirements (`combinations`).
 
 ```ts
 import {
-  createMultisigWallet, importMultisigWallet, prepareMultisigRegistration,
-  signMultisigRegistration, assembleMultisigRegistration
+  buildMultisigWalletRegistration,
+  buildUpdateMultisig,
+  createMultisigWallet,
+  deriveMultisigAddressV2,
+  signAndFinalize,
+  submitTransaction
 } from 'kalvora.js';
 
-const wallet = createMultisigWallet(publicKeys, threshold);
-const restored = importMultisigWallet(wallet.memberAddresses, threshold, wallet.address);
-const terms = { chainId: trustedWireChainId, feeAmountParts: approvedKalvCap, timestampMs };
-const { transaction } = prepareMultisigRegistration(publicKeys, threshold, terms);
-
-// On each member's device after reviewing the shared wallet and the exact fee cap:
-const witness = await signMultisigRegistration(publicKeys, threshold, terms, localPqcSigner);
-
-// After collecting enough witnesses over those same terms:
-const signed = await assembleMultisigRegistration(publicKeys, threshold, terms, witnesses);
-```
-
-For class rules, pass a `MultisigClassPolicy` wherever the examples pass `threshold`. For example, a treasury with two finance signers and one director can choose either both finance signers or one finance signer plus the director.
-
-```ts
-const classes = {
-  classIds: [1, 1, 2], // In the same order as publicKeys at creation.
-  patterns: [
-    [{ classId: 1, required: 2 }],
-    [{ classId: 1, required: 1 }, { classId: 2, required: 1 }],
+const wallet = createMultisigWallet({
+  tiers: [
+    { tierId: 1, members: [financeA.walletAddress, financeB.walletAddress] },
+    { tierId: 2, members: [director.walletAddress] }
   ],
-};
-const treasury = createMultisigWallet(publicKeys, classes);
-const slotRules = {
-  classIds: treasury.policy.members.map(member => member.classId),
-  patterns: treasury.policy.patterns.map(pattern => pattern.thresholds),
-};
-const recovered = importMultisigWallet(treasury.memberAddresses, slotRules, treasury.address);
-const slots = selectMultisigWitnessSlots(slotRules, availableSlots);
+  combinations: [
+    [{ tierId: 1, required: 2 }],
+    [{ tierId: 1, required: 1 }, { tierId: 2, required: 1 }]
+  ]
+});
+
+const regTxn = await buildMultisigWalletRegistration(
+  { policy: wallet.policy, salt: wallet.salt, walletHash: wallet.walletHash },
+  { nonce: 1n, feeAmountParts: approvedKalvCap, grpcConfig }
+);
+await signAndFinalize(regTxn, { memberSigners: [financeA, financeB] }, grpcConfig.transactionContext);
+const hash = await submitTransaction(regTxn, grpcConfig);
+
+// Policy updates atomically replace tiers + combinations at H+1 via UpdateMultisigTXN (29):
+const updTxn = await buildUpdateMultisig(
+  { walletAddress: wallet.address, policy: nextPolicy, currentPolicy: wallet.policy },
+  { nonce: 2n, feeAmountParts: approvedKalvCap, grpcConfig }
+);
 ```
 
-Keep permanent slot, pattern and threshold order in the public backup and import. The shared address commits to each order. The returned numeric `threshold` gives the minimum total signatures in any pattern. Use `selectMultisigWitnessSlots` to determine whether the available slots satisfy a complete rule. `multisigFeeProofSlots` accepts one `KeyAlgorithm` per permanent slot and returns a layout that covers the largest eligible signature bytes and verification count for a fee quote.
+The derived address (`KAL_MULTISIG_V2`, 32-byte `salt`, `WalletHash`) remains permanent across `UpdateMultisigTXN` policy replacements, and `GetMultisigsByMember` paginates every active `0x05` multisig containing a member address. Use `evaluateMultisigPolicy` and `policyAllowsMultisigExpiry` to check combination satisfaction and `expiresAt` eligibility (`>= 2` valid signers and a satisfied `>= 2`-signer combination).
 
-The shared address pays its initial registration in native KAL with nonce 1. All signers review the same creation timestamp and independently configure their trusted chain ID. The default window is ten minutes. An eligible policy can set a signed deadline before its first signature on v47. [Multi-session registration and payments](../../docs/guides/v47-multisig-expiry.md) The producer submits the returned signed registration through the existing transaction client and checks the finalized receipt plus registered policy. Distinguish an offline address, a queued transaction and a registered wallet in the UI. The general registration builder covers sponsorship, other hash choices and more complex policies.
+The shared address pays its initial registration with nonce 1 (or uses a `0x04` `FeePayer` sponsor). All signers review the same creation timestamp and independently configure their trusted chain ID. Distinguish an offline derived address, a queued transaction, and a committed registration (`H+1` active).
 
 ## Legacy Ed25519 and Ed448 wallets
 

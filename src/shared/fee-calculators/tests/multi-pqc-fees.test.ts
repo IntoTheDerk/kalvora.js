@@ -13,9 +13,13 @@ import {
 import { PqcKey } from '../../../wallet-creation/pqc.js';
 import {
   buildActivateWalletKey,
+  buildMultisigWalletRegistration,
+  buildUpdateMultisig,
   buildUpdateWalletKeys,
-  buildWalletRegistration
+  buildWalletRegistration,
+  createMultisigPolicy
 } from '../../../wallet-registration/index.js';
+import { compareBytesUnsigned } from '../../crypto/multisig-policy.js';
 import {
   KEY_ALGORITHM,
   keygenPqc,
@@ -204,5 +208,41 @@ describe('Multi-PQC proof-layout sizing & BaseFeeRequest quoting', () => {
       } as never]]),
       grpcConfig: { transactionContext: { chainId }, transport }
     });
+  });
+
+  it('sizes sorted 0x05 MultisigSignature placeholders on MultisigWalletRegistration (28) and UpdateMultisigTXN (29)', async () => {
+    const m1 = PqcKey.generate({ algorithm: KEY_ALGORITHM.FN_DSA_1024 });
+    const m2 = PqcKey.generate({ algorithm: KEY_ALGORITHM.SLH_DSA_SHA2_128S });
+    const policy = createMultisigPolicy({
+      tiers: [{ tierId: 1, members: [m1.walletAddress, m2.walletAddress] }],
+      combinations: [[{ tierId: 1, required: 2 }]]
+    });
+    const reg = await buildMultisigWalletRegistration({ policy }, {
+      feeAmountParts: '100',
+      grpcConfig: { transactionContext: { chainId } }
+    });
+    const { copy: sizedReg } = await signedFeeTemplate(reg, {
+      owner: [
+        { walletAddress: m1.walletAddress, algorithm: KEY_ALGORITHM.FN_DSA_1024 },
+        { walletAddress: m2.walletAddress, algorithm: KEY_ALGORITHM.SLH_DSA_SHA2_128S }
+      ]
+    });
+    const sigs = sizedReg.base!.publicKey!.multisigSignatures;
+    expect(sigs).toHaveLength(2);
+    expect(compareBytesUnsigned(sigs[0]!.walletAddress, sigs[1]!.walletAddress)).toBeLessThan(0);
+    expect(sizedReg.base?.signatureAlgorithm).toBe(KeyAlgorithm.KEY_ALGO_UNSPECIFIED);
+
+    const upd = await buildUpdateMultisig({ walletAddress: bs58.encode(reg.base!.publicKey!.walletAddress!), policy }, {
+      nonce: 2,
+      feeAmountParts: '100',
+      grpcConfig: { transactionContext: { chainId } }
+    });
+    const { copy: sizedUpd } = await signedFeeTemplate(upd, {
+      owner: [{ algorithm: KEY_ALGORITHM.ML_DSA_65 }, { algorithm: KEY_ALGORITHM.FN_DSA_512 }]
+    });
+    expect(sizedUpd.base!.publicKey!.multisigSignatures.map(s => s.signature.length)).toEqual([
+      pqcSignatureSize(KEY_ALGORITHM.ML_DSA_65),
+      pqcSignatureSize(KEY_ALGORITHM.FN_DSA_512)
+    ]);
   });
 });

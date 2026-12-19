@@ -16,6 +16,8 @@ import {
   TXN_STATUS,
   type ActivateWalletKeyTXN,
   type MintTXN,
+  type MultisigWalletRegistration,
+  type UpdateMultisigTXN,
   type UpdateWalletKeysTXN,
   type WalletRegistration
 } from '../../../proto/generated/txn_pb.js';
@@ -31,7 +33,7 @@ import { PROTONET_GRPC_CONFIG } from '../../shared/utils/testing-defaults/index.
 import { signAndFinalize } from '../../sign/finalize.js';
 import { ED25519_TEST_KEYS } from '../../test-utils/keys.test.js';
 import { PqcKey, PqcWallet } from '../../wallet-creation/pqc.js';
-import { buildWalletRegistration } from '../../wallet-registration/index.js';
+import { buildWalletRegistration, createMultisigWallet } from '../../wallet-registration/index.js';
 import { KalvoraClient, createKalvoraClient } from '../kalvora-client.js';
 import { KALVORA_NETWORKS, resolveNetwork, type KalvoraNetwork, type KalvoraNetworkName } from '../networks.js';
 
@@ -383,6 +385,85 @@ describe('KalvoraClient.submitAndWait', () => {
     expect(updReceipt.success).toBe(true);
     expect(updated).toHaveLength(1);
     expect(updated[0]?.addKeys[0]?.ownershipSignature.length).toBeGreaterThan(0);
+  });
+
+  it('wires registerMultisig, updateMultisig, getMultisigsByMember, and listAllMultisigsByMember', async () => {
+    const memberA = PqcWallet.generate({ algorithms: [KEY_ALGORITHM.FN_DSA_512], networkName: 'kal_proto' }).getKey(KEY_ALGORITHM.FN_DSA_512);
+    const memberB = PqcWallet.generate({ algorithms: [KEY_ALGORITHM.ML_DSA_44], networkName: 'kal_proto' }).getKey(KEY_ALGORITHM.ML_DSA_44);
+    const memberC = PqcWallet.generate({ algorithms: [KEY_ALGORITHM.ML_DSA_65], networkName: 'kal_proto' }).getKey(KEY_ALGORITHM.ML_DSA_65);
+    const wallet = createMultisigWallet({
+      tiers: [{ tierId: 1, members: [memberA.walletAddress, memberB.walletAddress] }],
+      combinations: [[{ tierId: 1, required: 2 }]],
+      salt: new Uint8Array(32).fill(0x5a)
+    });
+    const nextPolicy = createMultisigWallet({
+      tiers: [{ tierId: 1, members: [memberA.walletAddress, memberB.walletAddress, memberC.walletAddress] }],
+      combinations: [[{ tierId: 1, required: 2 }]]
+    }).policy;
+    const transactionContext = { chainId: deriveChainId('kal_proto', '47'.repeat(32)) };
+
+    let currentTip = 1n;
+    const blocks = new Map<bigint, Block>([
+      [0n, emptyBlock(0n)],
+      [1n, emptyBlock(1n)]
+    ]);
+    const registered: MultisigWalletRegistration[] = [];
+    const updated: UpdateMultisigTXN[] = [];
+    const extraMultisig = new Uint8Array(32).fill(0x88);
+
+    const transport = createRouterTransport(({ service }) => {
+      service(TXNService, {
+        registerMultisig: req => {
+          registered.push(req);
+          currentTip += 1n;
+          blocks.set(currentTip, blockWith(currentTip, req.base!.hash!, TXN_STATUS.OK));
+          return {};
+        },
+        updateMultisig: req => {
+          updated.push(req);
+          currentTip += 1n;
+          blocks.set(currentTip, blockWith(currentTip, req.base!.hash!, TXN_STATUS.OK));
+          return {};
+        }
+      });
+      service(APIService, {
+        block: req => {
+          const height = requestedHeight(req);
+          const block = blocks.get(height);
+          if (!block) throw new ConnectError('Block not found', Code.NotFound);
+          return { block };
+        },
+        getMultisigsByMember: req => req.pageCursor.length === 0
+          ? { multisigAddresses: [wallet.addressBytes], nextPageCursor: Uint8Array.of(1), hasMore: true }
+          : { multisigAddresses: [extraMultisig], nextPageCursor: new Uint8Array(), hasMore: false }
+      });
+    });
+
+    const client = new KalvoraClient({ grpc: { transactionContext, transport } });
+    const regReceipt = await client.registerMultisig(
+      { policy: wallet.policy, salt: wallet.salt, walletHash: wallet.walletHash },
+      { policy: wallet.policy, members: [memberA, memberB], salt: wallet.salt, walletHash: wallet.walletHash },
+      { nonce: 1n, feeAmountParts: '1000', wait: { pollIntervalMs: 1, timeoutMs: 2000 } }
+    );
+    expect(regReceipt.success).toBe(true);
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.base?.publicKey?.multisigSignatures).toHaveLength(2);
+
+    const updReceipt = await client.updateMultisig(
+      { walletAddress: wallet.address, policy: nextPolicy, currentPolicy: wallet.policy },
+      { policy: wallet.policy, members: [memberA, memberB] },
+      { nonce: 2n, feeAmountParts: '1000', wait: { pollIntervalMs: 1, timeoutMs: 2000 } }
+    );
+    expect(updReceipt.success).toBe(true);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.policy?.tiers[0]?.memberAddresses).toHaveLength(3);
+
+    const page1 = await client.getMultisigsByMember(memberA.walletAddress, { pageSize: 1 });
+    expect(page1.hasMore).toBe(true);
+    expect(page1.multisigAddressesBase58).toEqual([wallet.address]);
+
+    const all = await client.listAllMultisigsByMember(memberA.walletAddress, 1);
+    expect(all.multisigAddresses).toEqual([wallet.addressBytes, extraMultisig]);
   });
 
   it('returns the confirmation from the block produced after submission (OK)', async () => {

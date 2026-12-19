@@ -35,11 +35,11 @@ export {
   sponsorTransaction,
   resolveSignerAlgorithm,
   type TransactionSigner,
-  type PolicySigner,
+  type MultisigSigner,
   type CoinTXNKeyPair
 } from './finalize.js';
 
-export { assertAuthenticationBudget, assertRegisteredSubmission, allowsFeePayer } from './resources.js';
+export { assertAuthenticationBudget, assertRegisteredSubmission, allowsFeePayer, MAX_TYPED_WIRE_FIELDS } from './resources.js';
 export { createSigningDraft, importSigningDraft, type SigningDraft, type SigningDraftSnapshot,
   type DraftPolicy, type DraftProofTarget, type DetachedTransactionProof } from './draft.js';
 

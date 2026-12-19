@@ -29,11 +29,21 @@ import { isMessage } from '@bufbuild/protobuf';
 
 import {
   ActivateWalletKeyTXNSchema,
+  MultisigWalletRegistrationSchema,
+  UpdateMultisigTXNSchema,
   UpdateWalletKeysTXNSchema,
   type ActivateWalletKeyTXN,
+  type MultisigWalletRegistration,
+  type UpdateMultisigTXN,
   type UpdateWalletKeysTXN
 } from '../../proto/generated/txn_pb.js';
-import type { RetiredAlgorithmsInfo, WalletByPublicKeyInfo } from '../grpc/api/validator-api-client.js';
+import type {
+  MultisigsByMemberList,
+  MultisigsByMemberOptions,
+  MultisigsByMemberPage,
+  RetiredAlgorithmsInfo,
+  WalletByPublicKeyInfo
+} from '../grpc/api/validator-api-client.js';
 import { submitTransaction, type AnyKalvoraTransaction } from '../grpc/transaction/transaction-client.js';
 import {
   KalvoraQueryClient,
@@ -45,15 +55,17 @@ import { ValidatorQueryClient } from '../query/validator-client.js';
 import type { SupportedKeyAlgorithm } from '../shared/crypto/pqc-algorithms.js';
 import type { ActivateWalletKeyInput } from '../shared/crypto/wallet-merkle.js';
 import type { StandardTXNOptions } from '../shared/tx/standard.js';
-import { signAndFinalize, signUpdateWalletKeys } from '../sign/finalize.js';
+import { signAndFinalize, signUpdateWalletKeys, type MultisigSigner } from '../sign/finalize.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 import type { GRPCConfig } from '../types/index.js';
 import { buildActivateWalletKey } from '../wallet-registration/activate-key.js';
+import { buildMultisigWalletRegistration, type MultisigWalletRegistrationInput } from '../wallet-registration/register-multisig.js';
 import {
   buildUpdateWalletKeys,
   type DirectKeyBindingCredential,
   type UpdateWalletKeysInput
 } from '../wallet-registration/update-keys.js';
+import { buildUpdateMultisig, type UpdateMultisigInput } from '../wallet-registration/update-multisig.js';
 
 import { resolveNetwork, type KalvoraNetwork, type KalvoraNetworkName } from './networks.js';
 
@@ -191,6 +203,26 @@ export class KalvoraClient {
   }
 
   /**
+   * Query a paginated list of `0x05` multisig wallet addresses that include `memberAddress`.
+   */
+  async getMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    options?: MultisigsByMemberOptions
+  ): Promise<MultisigsByMemberPage> {
+    return this.query.getMultisigsByMember(memberAddress, options);
+  }
+
+  /**
+   * Fetch all `0x05` multisig wallet addresses that include `memberAddress`.
+   */
+  async listAllMultisigsByMember(
+    memberAddress: string | Uint8Array,
+    pageSize?: number
+  ): Promise<MultisigsByMemberList> {
+    return this.query.listAllMultisigsByMember(memberAddress, pageSize);
+  }
+
+  /**
    * Submit a signed `ActivateWalletKeyTXN` and wait for inclusion, or build, sign, and submit one from input.
    */
   async activateWalletKey(txn: ActivateWalletKeyTXN, waitOptions?: SubmitAndWaitOptions): Promise<ConfirmedTransaction>;
@@ -255,6 +287,62 @@ export class KalvoraClient {
     const effectiveGrpc: GRPCConfig = { ...this.grpcConfig, ...grpcConfig };
     const txn = await buildUpdateWalletKeys(txnOrInput, { ...txnOptions, grpcConfig: effectiveGrpc });
     await signUpdateWalletKeys(txn, signer, bindingCredentials, effectiveGrpc.transactionContext);
+    return this.submitAndWait(txn, wait);
+  }
+
+  /**
+   * Submit a signed `MultisigWalletRegistration` and wait for inclusion, or build, sign, and submit one from input.
+   */
+  async registerMultisig(txn: MultisigWalletRegistration, waitOptions?: SubmitAndWaitOptions): Promise<ConfirmedTransaction>;
+  async registerMultisig(
+    input: MultisigWalletRegistrationInput,
+    signer: MultisigSigner,
+    options?: StandardTXNOptions & { wait?: SubmitAndWaitOptions }
+  ): Promise<ConfirmedTransaction>;
+  async registerMultisig(
+    txnOrInput: MultisigWalletRegistration | MultisigWalletRegistrationInput,
+    signerOrWait?: MultisigSigner | SubmitAndWaitOptions,
+    options: StandardTXNOptions & { wait?: SubmitAndWaitOptions } = {}
+  ): Promise<ConfirmedTransaction> {
+    if (isMessage(txnOrInput, MultisigWalletRegistrationSchema)) {
+      return this.submitAndWait(txnOrInput, signerOrWait as SubmitAndWaitOptions | undefined);
+    }
+    if (!signerOrWait || !('policy' in signerOrWait) || !('members' in signerOrWait)) {
+      throw new Error('registerMultisig requires a MultisigSigner when building from input');
+    }
+    const signer = signerOrWait as MultisigSigner;
+    const { wait, grpcConfig, ...txnOptions } = options;
+    const effectiveGrpc: GRPCConfig = { ...this.grpcConfig, ...grpcConfig };
+    const txn = await buildMultisigWalletRegistration(txnOrInput, { ...txnOptions, grpcConfig: effectiveGrpc });
+    await signAndFinalize(txn, signer, effectiveGrpc.transactionContext);
+    return this.submitAndWait(txn, wait);
+  }
+
+  /**
+   * Submit a signed `UpdateMultisigTXN` and wait for inclusion, or build, sign, and submit one from input.
+   */
+  async updateMultisig(txn: UpdateMultisigTXN, waitOptions?: SubmitAndWaitOptions): Promise<ConfirmedTransaction>;
+  async updateMultisig(
+    input: UpdateMultisigInput,
+    signer: MultisigSigner,
+    options?: StandardTXNOptions & { wait?: SubmitAndWaitOptions }
+  ): Promise<ConfirmedTransaction>;
+  async updateMultisig(
+    txnOrInput: UpdateMultisigTXN | UpdateMultisigInput,
+    signerOrWait?: MultisigSigner | SubmitAndWaitOptions,
+    options: StandardTXNOptions & { wait?: SubmitAndWaitOptions } = {}
+  ): Promise<ConfirmedTransaction> {
+    if (isMessage(txnOrInput, UpdateMultisigTXNSchema)) {
+      return this.submitAndWait(txnOrInput, signerOrWait as SubmitAndWaitOptions | undefined);
+    }
+    if (!signerOrWait || !('policy' in signerOrWait) || !('members' in signerOrWait)) {
+      throw new Error('updateMultisig requires a MultisigSigner when building from input');
+    }
+    const signer = signerOrWait as MultisigSigner;
+    const { wait, grpcConfig, ...txnOptions } = options;
+    const effectiveGrpc: GRPCConfig = { ...this.grpcConfig, ...grpcConfig };
+    const txn = await buildUpdateMultisig(txnOrInput, { ...txnOptions, grpcConfig: effectiveGrpc });
+    await signAndFinalize(txn, signer, effectiveGrpc.transactionContext);
     return this.submitAndWait(txn, wait);
   }
 }

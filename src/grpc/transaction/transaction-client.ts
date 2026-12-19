@@ -109,7 +109,9 @@ const TXN_TYPE_TO_RPC: Record<string, keyof Client<typeof TXNService>> = {
   'kal_txn.ProposalCancelTXN':             'proposalCancel',
   'kal_txn.WalletRegistration':            'registerWallet',
   'kal_txn.ActivateWalletKeyTXN':          'activateWalletKey',
-  'kal_txn.UpdateWalletKeysTXN':           'updateWalletKeys'
+  'kal_txn.UpdateWalletKeysTXN':           'updateWalletKeys',
+  'kal_txn.MultisigWalletRegistration':    'registerMultisig',
+  'kal_txn.UpdateMultisigTXN':             'updateMultisig'
 };
 
 function toHex(bytes: Uint8Array): string {
@@ -157,7 +159,9 @@ class TransactionClientImpl implements TransactionClient {
     if (this.transactionContext || base.publicKey?.walletAddress ||
         typeName === 'kal_txn.WalletRegistration' ||
         typeName === 'kal_txn.ActivateWalletKeyTXN' ||
-        typeName === 'kal_txn.UpdateWalletKeysTXN') {
+        typeName === 'kal_txn.UpdateWalletKeysTXN' ||
+        typeName === 'kal_txn.MultisigWalletRegistration' ||
+        typeName === 'kal_txn.UpdateMultisigTXN') {
       assertRegisteredSubmission(txn);
     }
     assertSubmissionTime(txn, this.transactionContext);

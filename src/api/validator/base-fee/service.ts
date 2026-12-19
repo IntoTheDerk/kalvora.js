@@ -41,7 +41,7 @@ export interface EnhancedBaseFeeResponse extends BaseFeeResponse {
  * @param publicKey - Optional public key (determines key type fee, hash fee, restricted multiplier)
  * @param options - gRPC configuration options
  * @param additionalSigner - Optional sponsor or validator operational co-signer
- * @param feeOptions - Optional Milestone 1 single-wallet algorithm/binding fee options
+ * @param feeOptions - Optional single-wallet, multisig, or multi-input `BaseFeeRequest` quoting options
  * @returns Promise<EnhancedBaseFeeResponse> - Base fee information
  */
 export async function getBaseFee(

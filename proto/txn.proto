@@ -29,6 +29,8 @@ service TXNService{
     rpc RegisterWallet(WalletRegistration) returns (google.protobuf.Empty);
     rpc ActivateWalletKey(ActivateWalletKeyTXN) returns (google.protobuf.Empty);
     rpc UpdateWalletKeys(UpdateWalletKeysTXN) returns (google.protobuf.Empty);
+    rpc RegisterMultisig(MultisigWalletRegistration) returns (google.protobuf.Empty);
+    rpc UpdateMultisig(UpdateMultisigTXN) returns (google.protobuf.Empty);
 }
 
 enum TXN_STATUS{
@@ -109,6 +111,8 @@ enum TRANSACTION_TYPE
     REGISTER_WALLET_TYPE = 25;
     ACTIVATE_WALLET_KEY_TYPE = 26;
     UPDATE_WALLET_KEYS_TYPE = 27;
+    REGISTER_MULTISIG_TYPE = 28;
+    UPDATE_MULTISIG_TYPE = 29;
 }
 //ENUMS
 enum LANGUAGE{
@@ -332,8 +336,8 @@ message BaseTXN{
     bytes signature_domain = 16;
     bytes chain_id = 17;
     TRANSACTION_TYPE intended_type = 18;
-    // Optional inclusive UTC deadline signed by the multisig wallet members.
-    // When absent, the normal ten-minute timestamp window applies.
+    // Optional inclusive UTC deadline requiring a satisfied >= 2-signer
+    // multisig combination. When absent, the normal ten-minute window applies.
     google.protobuf.Timestamp expires_at = 19;
     KeyAlgorithm signature_algorithm = 20;
 }
@@ -353,9 +357,11 @@ message PublicKey{
     optional bytes smart_contract_auth = 3;
     optional bytes governance_auth = 4;  //
     optional bytes wallet_address = 5;
-    repeated WalletWitness witnesses = 6;
+    reserved 6;
+    reserved "witnesses";
     // Valid only as an inherited RestrictedKey entry.
     optional string parent_contract = 7;
+    repeated MultisigSignature multisig_signatures = 8;
 }
 
 enum FalconVariant {
@@ -405,38 +411,48 @@ message MultiKeyRegistration {
     uint32 leaf_index = 4;
     repeated bytes merkle_proof = 5;
 }
-message FalconPublicKey {
-    FalconVariant variant = 1;
-    bytes raw_public_key = 2;
+message MultisigSignature {
+    bytes wallet_address = 1;             // Registered 0x04 member wallet address
+    KeyAlgorithm signature_algorithm = 2; // Active non-retired algo (1..9)
+    bytes signature = 3;                  // Exact canonical signature bytes for algo
 }
-message WalletWitness {
-    uint32 slot = 1;
-    bytes signature = 2;
+message MultisigTier {
+    uint32 tier_id = 1;
+    repeated bytes member_addresses = 2;  // Raw 0x04 wallet addresses
 }
-message WalletMember {
-    uint32 class_id = 1;
-    bytes wallet_address = 2;
+message MultisigTierRequirement {
+    uint32 tier_id = 1;
+    uint32 required = 2;                  // 1 <= required <= tier member count
 }
-message WalletThreshold {
-    uint32 class_id = 1;
-    uint32 required = 2;
+message MultisigCombination {
+    repeated MultisigTierRequirement requirements = 1;
 }
-message WalletPattern {
-    repeated WalletThreshold thresholds = 1;
-}
-message WalletPolicy {
-    repeated WalletMember members = 1;
-    repeated WalletPattern patterns = 2;
+message MultisigPolicy {
+    repeated MultisigTier tiers = 1;
+    repeated MultisigCombination combinations = 2;
 }
 message WalletRegistration {
-    reserved 3;
-    reserved "falcon";
+    reserved 3, 4;
+    reserved "falcon", "policy";
     BaseTXN base = 1;
     WalletHash wallet_hash = 2;
     oneof identity {
-        WalletPolicy policy = 4;
         MultiKeyRegistration multi_pqc = 5;
     }
+}
+// Self-signed only (excluded from GovernanceTXN child execution).
+// FeePayer sponsor allowed.
+message MultisigWalletRegistration {
+    BaseTXN base = 1;                     // base.public_key.wallet_address = derived multisig address
+    WalletHash wallet_hash = 2;
+    bytes salt = 3;                       // 32-byte client salt
+    MultisigPolicy policy = 4;
+}
+// Self-signed only (excluded from GovernanceTXN child execution).
+// FeePayer sponsor allowed. Atomically replaces tiers + combinations at H+1.
+message UpdateMultisigTXN {
+    BaseTXN base = 1;                     // base.public_key.wallet_address = existing multisig address
+    MultisigPolicy policy = 2;
 }
 // Self-signed only (excluded from GovernanceTXN child execution).
 message ActivateWalletKeyTXN {
@@ -829,6 +845,8 @@ message TXNS{
     repeated WalletRegistration wallet_registrations = 30;
     repeated ActivateWalletKeyTXN activate_wallet_key_txns = 31;
     repeated UpdateWalletKeysTXN update_wallet_keys_txns = 32;
+    repeated MultisigWalletRegistration multisig_wallet_registrations = 33;
+    repeated UpdateMultisigTXN update_multisig_txns = 34;
 }
 
 message Token{
@@ -910,6 +928,8 @@ message TXNWrapper{
         WalletRegistration wallet_registration = 32;
         ActivateWalletKeyTXN activate_wallet_key_txn = 33;
         UpdateWalletKeysTXN update_wallet_keys_txn = 34;
+        MultisigWalletRegistration multisig_wallet_registration = 35;
+        UpdateMultisigTXN update_multisig_txn = 36;
     }
     
     TRANSACTION_TYPE txn_type = 24;

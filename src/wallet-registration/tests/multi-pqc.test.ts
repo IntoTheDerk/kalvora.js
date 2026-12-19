@@ -74,7 +74,7 @@ describe('Multi-PQC wallet registration and key lifecycle builders', () => {
       ...OFFLINE,
       expiresAt: new Date(Date.now() + 60_000),
       grpcConfig: { transactionContext: { chainId, validatorVersion: 200044 } }
-    })).rejects.toThrow('qualifying multisig policy');
+    })).rejects.toThrow('expiresAt');
 
     // Tampered Merkle proof rejected
     const badProof = input.multiPqc.merkleProof.map(p => p.slice());
