@@ -227,6 +227,7 @@ export type Consumer = [KalvoraClientOptions, KalvoraNetwork, TokenFeeInfo, Prop
       const address = registry.address();
       assert.ok(address && typeof address !== 'string');
       const resolverEnv = { ...process.env, npm_config_registry: `http://127.0.0.1:${address.port}`,
+        npm_config_tag: 'latest',
         npm_config_include: ['dev', 'peer', 'optional'].join('\n\n'),
         npm_config_legacy_peer_deps: 'false', npm_config_force: 'false', npm_config_strict_peer_deps: 'false' };
       for (const name of Object.keys(peers)) {
