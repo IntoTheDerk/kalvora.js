@@ -114,27 +114,6 @@ describe('KeyPairSigner', () => {
 });
 
 // ============================================================================
-// Custom KalvoraSigner Tests
-// ============================================================================
-
-describe('Custom KalvoraSigner', () => {
-  it('should accept a custom implementation', async () => {
-    const mockSignature = new Uint8Array(64).fill(42);
-
-    const customSigner: KalvoraSigner = {
-      publicKey: 'custom:mock-public-key',
-      async sign(_data: Uint8Array): Promise<Uint8Array> {
-        return mockSignature;
-      }
-    };
-
-    const result = await customSigner.sign(new Uint8Array([1]));
-    expect(result).toEqual(mockSignature);
-    expect(customSigner.publicKey).toBe('custom:mock-public-key');
-  });
-});
-
-// ============================================================================
 // Serialization Tests (Universal Protobuf Registry)
 // ============================================================================
 

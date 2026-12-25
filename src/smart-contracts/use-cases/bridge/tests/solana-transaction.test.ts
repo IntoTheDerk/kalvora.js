@@ -86,10 +86,6 @@ describe('Solana Bridge Transaction Builders', () => {
       expect(BridgeAction.RELEASE_2022).toBe(5);
     });
 
-    it('should keep short 2022 builder names as compatibility aliases', () => {
-      expect(buildLockToken2022Transaction).toBe(buildLockToken2022Transaction);
-      expect(buildReleaseToken2022Transaction).toBe(buildReleaseToken2022Transaction);
-    });
   });
 
   describe('buildReleaseSplTransaction', () => {

@@ -8,9 +8,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { 
-  ErrorHandler
-} from '../../shared/utils/error-handler.js';
-import { 
   PerformanceBenchmark
 } from '../../shared/utils/performance-benchmark.js';
 import { 
@@ -54,55 +51,6 @@ describe('gRPC Infrastructure Tests', () => {
 
       expect(client).toBeDefined();
       expect(client.submitCoinTransaction).toBeDefined();
-    });
-  });
-
-  describe('Error Handling Infrastructure', () => {
-    it('should handle network errors gracefully', async () => {
-      const client = createValidatorAPIClient({
-        host: 'invalid-host',
-        port: 9999,
-        timeout: 1000
-      });
-
-      try {
-        // Call any method - we're testing error handling, not business logic
-        await (client as any).client.Nonce({ address: 'test' });
-      } catch (error) {
-        expect(error).toBeDefined();
-        // Depending on how the promise client handles errors, it might not be strictly retryable in all cases
-        // but it should throw something.
-      }
-    });
-
-    it('should handle timeout errors gracefully', async () => {
-      const client = createValidatorAPIClient({
-        host: 'localhost',
-        port: 443,
-        timeout: 1 // 1ms timeout to force timeout
-      });
-
-      try {
-        // Call any method - we're testing error handling, not business logic
-        await (client as any).client.Nonce({ address: 'test' });
-      } catch (error) {
-        expect(error).toBeDefined();
-      }
-    });
-
-    it('should handle connection errors gracefully', async () => {
-      const client = createValidatorAPIClient({
-        host: 'localhost',
-        port: 1, // Invalid port
-        timeout: 1000
-      });
-
-      try {
-        // Call any method - we're testing error handling, not business logic
-        await (client as any).client.Nonce({ address: 'test' });
-      } catch (error) {
-        expect(error).toBeDefined();
-      }
     });
   });
 

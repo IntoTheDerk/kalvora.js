@@ -82,29 +82,4 @@ describe('Validator Nonce Service', () => {
       await expect(getNonces('not-an-array' as any)).rejects.toThrow();
     });
   });
-
-  describe('Error Handling', () => {
-    it('should handle network errors gracefully', async () => {
-      try {
-        const result = await getNonce(TEST_WALLET_ADDRESSES.charlie, { 
-          host: 'invalid-host',
-          port: 99999
-        }, createMockClient as any);
-        expect(result).toBeDefined();
-        expect(typeof result).toBe('object');
-      } catch (error) {
-        expect(error).toBeDefined();
-        expect((error as Error).message).toContain('Failed to get nonce from validator');
-      }
-    });
-    
-    it('should handle timeout scenarios', async () => {
-      try {
-        await getNonce(TEST_WALLET_ADDRESSES.charlie, {}, createMockClient as any);
-        expect(true).toBe(true);
-      } catch (error) {
-        expect(error).toBeDefined();
-      }
-    });
-  });
 });

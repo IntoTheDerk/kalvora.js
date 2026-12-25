@@ -56,10 +56,6 @@ describe('buildSmartContractTXN', () => {
     expect(txn.base?.signature).toBeUndefined();
   });
 
-  it('supports deploy-oriented alias naming', () => {
-    expect(buildSmartContractTXN).toBe(buildSmartContractTXN);
-  });
-
   it('throws when smartContractName is missing', async () => {
     await expect(
       buildSmartContractTXN({
