@@ -67,13 +67,12 @@ jobs:
           exit "$status"
 
   test:
-    name: test (node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
+    name: validate (node ${{ matrix.node }})
     runs-on: [self-hosted, gcp-public]
     strategy:
       fail-fast: false
       matrix:
         node: [20, 24, 26]
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,12 +84,11 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             proto/package-lock.json
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
         env:
           KALVORA_SKIP_PREPARE: '1'
-      - run: npm ci --prefix proto
-      - run: npm run build:proto
-      - run: npx vitest run --no-typecheck --shard=${{ matrix.shard }}/2
+      - run: npm ci --prefix proto --no-audit --no-fund && npm run build:proto
+      - run: npx vitest run --no-typecheck
 
   attribution:
     name: no AI attribution
