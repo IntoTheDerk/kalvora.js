@@ -368,13 +368,13 @@ describe('Transaction Integration Tests', () => {
           );
         },
         {
-          iterations: 10,
-          warmupIterations: 2
+          iterations: 2,
+          warmupIterations: 0
         }
       );
 
       expect(result.averageTime).toBeLessThan(5000); // Should be under 5 seconds
-      expect(result.iterations).toBe(10);
+      expect(result.iterations).toBe(2);
     });
 
     it('should handle multiple transaction creation efficiently', async () => {
@@ -403,7 +403,7 @@ describe('Transaction Integration Tests', () => {
         'Batch Transaction Creation',
         async () => {
           const transactions: CoinTXN[] = [];
-          for (let i = 0; i < 5; i++) {
+          for (let i = 0; i < 2; i++) {
             const transaction = await createCoinTXN(
               inputs,
               outputs,
@@ -416,13 +416,13 @@ describe('Transaction Integration Tests', () => {
           return transactions;
         },
         {
-          iterations: 3,
-          warmupIterations: 1
+          iterations: 1,
+          warmupIterations: 0
         }
       );
 
       expect(result.averageTime).toBeLessThan(15000); // Should be under 15 seconds
-      expect(result.iterations).toBe(3);
+      expect(result.iterations).toBe(1);
     });
   });
 

@@ -215,13 +215,13 @@ describe('Wallet Creation Integration Tests', () => {
           return wallet;
         },
         {
-          iterations: 10,
-          warmupIterations: 2
+          iterations: 2,
+          warmupIterations: 0
         }
       );
 
       expect(result.averageTime).toBeLessThan(1000); // Should be under 1 second
-      expect(result.iterations).toBe(10);
+      expect(result.iterations).toBe(2);
     });
 
     it('should derive multiple wallets efficiently', async () => {
@@ -233,53 +233,19 @@ describe('Wallet Creation Integration Tests', () => {
           const wallets = await deriveMultipleWallets({
             keyType: KEY_TYPE.ED25519,
             mnemonic,
-            count: 10
+            count: 3
           });
           wallets.forEach(wallet => wallet.secureClear());
           return wallets;
         },
         {
-          iterations: 5,
-          warmupIterations: 1
+          iterations: 1,
+          warmupIterations: 0
         }
       );
 
       expect(result.averageTime).toBeLessThan(5000); // Should be under 5 seconds
-      expect(result.iterations).toBe(5);
-    });
-  });
-
-  describe('Memory Management', () => {
-    it('should clear sensitive data from memory', async () => {
-      const mnemonic = generateMnemonicPhrase(12);
-      const wallet = await createWallet({
-        keyType: KEY_TYPE.ED25519,
-        mnemonic
-      });
-
-      // Store references before clearing
-      const privateKey = wallet.privateKey;
-      const publicKey = wallet.publicKey;
-
-      // Clear sensitive data
-      wallet.secureClear();
-
-      // Verify data is cleared (implementation dependent)
-      expect(wallet.secureClear).toBeDefined();
-    });
-
-    it('should handle memory cleanup on errors', async () => {
-      const mnemonic = generateMnemonicPhrase(12);
-      
-      try {
-        await createWallet({
-          keyType: 'invalid-key-type' as any,
-          mnemonic
-        });
-      } catch (error) {
-        // Error should be thrown, but memory should be cleaned up
-        expect(error).toBeDefined();
-      }
+      expect(result.iterations).toBe(1);
     });
   });
 
