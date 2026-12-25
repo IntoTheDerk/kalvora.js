@@ -9,7 +9,36 @@ import { getTokenFeeInfo } from '../../api/handler/token-info/service.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { logger } from '../monitoring/index.js';
 
-const RATE_SCALE = new Decimal(10).pow(18);
+const RATE_SCALE_DIGITS = 18;
+const UNSIGNED_INT_PATTERN = /^\d+$/;
+
+function isDefaultGrpcConfig(options: GRPCConfig): boolean {
+  return (
+    typeof options === 'object' &&
+    options !== null &&
+    Object.getPrototypeOf(options) === Object.prototype &&
+    Reflect.ownKeys(options).length === 0
+  );
+}
+
+function parseScaledRate(rawRate: string, contractId: string): Decimal {
+  if (typeof rawRate !== 'string' || !UNSIGNED_INT_PATTERN.test(rawRate)) {
+    throw new Error(`Invalid exchange rate "${rawRate}" returned for contract ${contractId}`);
+  }
+
+  const normalized = rawRate.replace(/^0+/, '');
+  if (normalized.length === 0) {
+    throw new Error(`Exchange rate must be positive for contract ${contractId}, got "${rawRate}"`);
+  }
+
+  // Shift the decimal point as a string so Decimal preserves every significant digit regardless of precision settings.
+  const scaled =
+    normalized.length <= RATE_SCALE_DIGITS
+      ? `0.${normalized.padStart(RATE_SCALE_DIGITS, '0')}`
+      : `${normalized.slice(0, -RATE_SCALE_DIGITS)}.${normalized.slice(-RATE_SCALE_DIGITS)}`;
+
+  return new Decimal(scaled.replace(/0+$/, '').replace(/\.$/, ''));
+}
 
 /**
  * Exchange rate cache entry
@@ -35,13 +64,15 @@ export class ExchangeRateService {
       throw new Error('Contract ID must be a non-empty string');
     }
 
-    const useDefaultCache = Object.keys(options).length === 0;
-    const now = Date.now();
+    const useDefaultCache = isDefaultGrpcConfig(options);
 
     if (useDefaultCache) {
       const cached = this.cache.get(contractId);
-      if (cached && (now - cached.timestamp) < this.cacheTimeout) {
-        return cached.rate;
+      if (cached) {
+        if (Date.now() - cached.timestamp < this.cacheTimeout) {
+          return cached.rate;
+        }
+        this.cache.delete(contractId);
       }
     }
 
@@ -57,24 +88,13 @@ export class ExchangeRateService {
         throw new Error(`No exchange rate returned for contract ${contractId}`);
       }
 
-      let rawRate: Decimal;
-      try {
-        rawRate = new Decimal(token.rate);
-      } catch {
-        throw new Error(`Invalid exchange rate "${token.rate}" returned for contract ${contractId}`);
-      }
-
-      if (!rawRate.isFinite() || rawRate.lte(0)) {
-        throw new Error(`Exchange rate must be positive for contract ${contractId}, got "${token.rate}"`);
-      }
-
-      // Validator returns rates scaled by 1e18 = $1.00 USD
-      const rate = rawRate.div(RATE_SCALE);
+      // Validator returns unsigned integer rates scaled by 1e18 = $1.00 USD
+      const rate = parseScaledRate(token.rate, contractId);
 
       if (useDefaultCache) {
         this.cache.set(contractId, {
           rate,
-          timestamp: now
+          timestamp: Date.now()
         });
       }
 

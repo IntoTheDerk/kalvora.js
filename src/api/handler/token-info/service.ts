@@ -37,6 +37,15 @@ export interface TokenInfo {
   } | undefined;
 }
 
+function isDefaultGrpcConfig(options: GRPCConfig): boolean {
+  return (
+    typeof options === 'object' &&
+    options !== null &&
+    Object.getPrototypeOf(options) === Object.prototype &&
+    Reflect.ownKeys(options).length === 0
+  );
+}
+
 /**
  * Token Info Handler Service
  * Centralized token information handling
@@ -66,12 +75,17 @@ export class TokenInfoHandler {
 
     // Create cache key
     const cacheKey = this.createCacheKey(params);
+    // Only cache default validator configs; custom GRPCConfig objects can contain non-serializable transports/fetchers.
+    const useCache = this.enableCache && isDefaultGrpcConfig(options);
     
     // Check cache first
-    if (this.enableCache && this.cache.has(cacheKey)) {
+    if (useCache) {
       const cached = this.cache.get(cacheKey);
-      if (cached && Date.now() - cached.timestamp < this.cacheTimeout) {
-        return cached.data;
+      if (cached) {
+        if (Date.now() - cached.timestamp < this.cacheTimeout) {
+          return cached.data;
+        }
+        this.cache.delete(cacheKey);
       }
     }
 
@@ -79,7 +93,7 @@ export class TokenInfoHandler {
       const response = await getValidatorTokenFeeInfo(params, options);
       
       // Cache the result
-      if (this.enableCache) {
+      if (useCache) {
         this.cache.set(cacheKey, {
           data: response,
           timestamp: Date.now()

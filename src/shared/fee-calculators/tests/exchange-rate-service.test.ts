@@ -90,6 +90,108 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
     await expect(UniversalFeeCalculator.getExchangeRate('$BAD+0000')).rejects.toThrow(
       'Invalid exchange rate "not-a-number" returned for contract $BAD+0000'
     );
+
+    mockedGetTokenFeeInfo.mockResolvedValueOnce({
+      tokens: [{ contractId: '$EMPTY+0000', rate: '' }]
+    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    await expect(UniversalFeeCalculator.getExchangeRate('$EMPTY+0000')).rejects.toThrow(
+      'No exchange rate returned for contract $EMPTY+0000'
+    );
+
+    mockedGetTokenFeeInfo.mockResolvedValueOnce({
+      tokens: [{ contractId: '$ZEROS+0000', rate: '0000' }]
+    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    await expect(UniversalFeeCalculator.getExchangeRate('$ZEROS+0000')).rejects.toThrow(
+      'Exchange rate must be positive for contract $ZEROS+0000'
+    );
+  });
+
+  it('rejects fractional, exponent, signed, and whitespace exchange rate strings', async () => {
+    const invalidRates = [
+      '1.5',
+      '1000000000000000000.0',
+      '1e18',
+      '1E18',
+      '+1000000000000000000',
+      '-1000000000000000000',
+      ' 1000000000000000000',
+      '1000000000000000000 ',
+      '1000000000000000000\n',
+      '\t1000000000000000000',
+      '   '
+    ];
+
+    for (const invalidRate of invalidRates) {
+      mockedGetTokenFeeInfo.mockResolvedValueOnce({
+        tokens: [{ contractId: '$INVALID+0000', rate: invalidRate }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+
+      await expect(ExchangeRateService.getExchangeRate('$INVALID+0000')).rejects.toThrow(
+        `Invalid exchange rate "${invalidRate}" returned for contract $INVALID+0000`
+      );
+    }
+
+    expect(ExchangeRateService.getCachedExchangeRates(['$INVALID+0000']).size).toBe(0);
+  });
+
+  it('preserves full precision when scaling unsigned integers with more than 20 significant digits', async () => {
+    const rawRate = '1234567890123456789012345678901234567891'; // 40 significant digits
+    const expected = '1234567890123456789012.345678901234567891';
+
+    mockedGetTokenFeeInfo.mockResolvedValueOnce({
+      tokens: [{ contractId: '$HIGHPREC+0000', rate: rawRate }]
+    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+
+    const rate = await ExchangeRateService.getExchangeRate('$HIGHPREC+0000');
+
+    expect(rate.toFixed()).toBe(expected);
+    expect(rate.equals(new Decimal(expected))).toBe(true);
+  });
+
+  it('scales sub-dollar and exact integer unsigned rates accurately without rounding', async () => {
+    mockedGetTokenFeeInfo
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$TINY+0000', rate: '1' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$INT+0000', rate: '120000000000000000000' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$LEADZERO+0000', rate: '002500000000000000000' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+
+    const tiny = await ExchangeRateService.getExchangeRate('$TINY+0000');
+    const whole = await ExchangeRateService.getExchangeRate('$INT+0000');
+    const leadZero = await ExchangeRateService.getExchangeRate('$LEADZERO+0000');
+
+    expect(tiny.toFixed()).toBe('0.000000000000000001');
+    expect(whole.toFixed()).toBe('120');
+    expect(leadZero.toFixed()).toBe('2.5');
+  });
+
+  it('bypasses cache for objects with own undefined properties or inherited properties', async () => {
+    mockedGetTokenFeeInfo
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$OPT+0000', rate: '4000000000000000000' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$OPT+0000', rate: '5000000000000000000' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      .mockResolvedValueOnce({
+        tokens: [{ contractId: '$OPT+0000', rate: '6000000000000000000' }]
+      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+
+    const ownUndefined = { foo: undefined } as Parameters<typeof ExchangeRateService.getExchangeRate>[1];
+    const inherited = Object.create({ host: 'inherited.validator.local' }) as Parameters<typeof ExchangeRateService.getExchangeRate>[1];
+
+    const r1 = await ExchangeRateService.getExchangeRate('$OPT+0000', ownUndefined);
+    const r2 = await ExchangeRateService.getExchangeRate('$OPT+0000', inherited);
+    const r3 = await ExchangeRateService.getExchangeRate('$OPT+0000');
+
+    expect(r1.toFixed()).toBe('4');
+    expect(r2.toFixed()).toBe('5');
+    expect(r3.toFixed()).toBe('6');
+    expect(mockedGetTokenFeeInfo).toHaveBeenCalledTimes(3);
   });
 
   it('rethrows validator errors instead of falling back to hardcoded 1.0', async () => {
