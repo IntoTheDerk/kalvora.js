@@ -1,8 +1,13 @@
+import { runInNewContext } from 'node:vm';
+
+import { create } from '@bufbuild/protobuf';
 import bs58 from 'bs58';
 import { describe, expect, it } from 'vitest';
 
+import { WalletPolicySchema } from '../../../proto/generated/txn_pb.js';
 import { decodeFalconPublicKey } from '../../adapter/signing-account.js';
 import { FalconKey } from '../../wallet-creation/falcon.js';
+import { validatePolicyMemberKeys } from '../../wallet-registration/policy.js';
 import { decodeWalletAddress } from '../crypto/falcon-address.js';
 
 import { decodeBase58Fast, decodeBase58UnsafeFast, encodeBase58Fast } from './base58.js';
@@ -181,8 +186,89 @@ describe('base58 fast parity against bs58', () => {
     expect(() => decodeBase58Fast(123 as unknown as string)).toThrow(TypeError);
     expect(() => decodeBase58Fast(123 as unknown as string)).toThrow('Expected String');
     expect(() => decodeBase58UnsafeFast(null as unknown as string)).toThrow(TypeError);
-    expect(() => encodeBase58Fast('not bytes' as unknown as Uint8Array)).toThrow(TypeError);
-    expect(() => encodeBase58Fast('not bytes' as unknown as Uint8Array)).toThrow('Expected Uint8Array');
+    for (const invalid of [null, undefined, 'abc', {}, new ArrayBuffer(4)]) {
+      expect(() => encodeBase58Fast(invalid as unknown as Uint8Array)).toThrow(TypeError);
+      expect(() => encodeBase58Fast(invalid as unknown as Uint8Array)).toThrow('Expected Uint8Array');
+    }
+  });
+
+  it('matches bs58.encode for cross-realm Uint8Array values and wallet policy validation', () => {
+    const rng = createRng(0x31415926);
+    for (const length of [0, 1, 32, 64, 1793]) {
+      const sample = randomBytes(rng, length);
+      if (length > 0) sample[0] = 0;
+      const crossRealm = runInNewContext('new Uint8Array(values)', { values: Array.from(sample) }) as Uint8Array;
+      expect(crossRealm instanceof Uint8Array).toBe(false);
+      const encoded = encodeBase58Fast(crossRealm);
+      expect(encoded).toBe(bs58.encode(crossRealm));
+      expect(decodeBase58Fast(encoded)).toEqual(sample);
+    }
+
+    const key = FalconKey.generate({ networkName: 'kal_main' });
+    const crossRealmPublicKey = runInNewContext('new Uint8Array(values)', {
+      values: Array.from(key.rawPublicKey)
+    }) as Uint8Array;
+    const crossRealmAddress = runInNewContext('new Uint8Array(values)', {
+      values: Array.from(decodeWalletAddress(key.walletAddress))
+    }) as Uint8Array;
+    expect(crossRealmPublicKey instanceof Uint8Array).toBe(false);
+    expect(crossRealmAddress instanceof Uint8Array).toBe(false);
+    const policy = create(WalletPolicySchema, {
+      members: [{ classId: 1, walletAddress: crossRealmAddress }],
+      patterns: [{ thresholds: [{ classId: 1, required: 1 }] }]
+    });
+    expect(() => validatePolicyMemberKeys(policy, [{
+      rawPublicKey: crossRealmPublicKey,
+      walletHash: key.walletHash
+    }])).not.toThrow();
+  });
+
+  it('matches bs58.encode for plain number[] arrays including wrapping bytes', () => {
+    const rng = createRng(0x27182818);
+    const cases: number[][] = [
+      [],
+      [0, 0, 0],
+      [0, 0, 1, 2, 3],
+      Array.from(randomBytes(rng, 32)),
+      Array.from(randomBytes(rng, 96)),
+      [-1, 256, 300],
+      [0, -1, 256, 300, ...Array.from(randomBytes(rng, 70))]
+    ];
+    for (const arr of cases) {
+      expect(encodeBase58Fast(arr)).toBe(bs58.encode(arr));
+    }
+  });
+
+  it('matches bs58.encode for other ArrayBufferViews including non-zero byteOffset', () => {
+    const rng = createRng(0x16180339);
+    const backing = new Uint8Array(128);
+    backing.set(randomBytes(rng, 128));
+    const views: ArrayBufferView[] = [
+      new Int8Array(backing.buffer, 0, 32),
+      new Int8Array(backing.buffer, 5, 73),
+      new Uint16Array(backing.buffer, 2, 16),
+      new Uint16Array(backing.buffer, 4, 40),
+      new Uint32Array(backing.buffer, 4, 8),
+      new Uint32Array(backing.buffer, 8, 20),
+      new DataView(backing.buffer, 0, 32),
+      new DataView(backing.buffer, 7, 79),
+      new Uint8Array(backing.buffer, 13, 75)
+    ];
+    for (const view of views) {
+      expect(encodeBase58Fast(view)).toBe(bs58.encode(view));
+    }
+  });
+
+  it('matches bs58 on oversized inputs exceeding the 4,096-digit pow58 cache bound', () => {
+    const rng = createRng(0x9e3779b9);
+    for (const len of [4000, 6500]) {
+      const payload = randomBytes(rng, len);
+      payload[0] = 0;
+      const encoded = encodeBase58Fast(payload);
+      expect(encoded.length).toBeGreaterThan(4096);
+      expect(encoded).toBe(bs58.encode(payload));
+      expect(decodeBase58Fast(encoded)).toEqual(payload);
+    }
   });
 
   it('round-trips a real Falcon-1024 key and wallet address through updated helpers', () => {

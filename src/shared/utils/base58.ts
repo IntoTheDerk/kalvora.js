@@ -8,6 +8,7 @@ const CHUNK_BASE_BIG = BigInt(CHUNK_BASE);
 const IFACTOR = Math.log(256) / Math.log(BASE);
 const SMALL_ENCODE_THRESHOLD = 64;
 const MAX_POW_CACHE = 128;
+const MAX_CACHED_DIGITS = 4096;
 const FROM_CHAR_CODE_CHUNK = 4096;
 
 const DECODE_TABLE = new Int8Array(128).fill(-1);
@@ -41,7 +42,7 @@ function pow58(digits: number): bigint {
     exp >>>= 1;
     if (exp > 0) base *= base;
   }
-  if (POW58_CACHE.size < MAX_POW_CACHE) {
+  if (digits <= MAX_CACHED_DIGITS && POW58_CACHE.size < MAX_POW_CACHE) {
     POW58_CACHE.set(digits, result);
   }
   return result;
@@ -200,24 +201,31 @@ function asciiBytesToString(bytes: Uint8Array, start: number): string {
  * Encode bytes as Base58 using divide-and-conquer chunk conversion for large inputs.
  * Matches `bs58.encode` output and error semantics.
  */
-export function encodeBase58Fast(source: Uint8Array): string {
-  if (!(source instanceof Uint8Array)) {
+export function encodeBase58Fast(source: Uint8Array | number[] | ArrayBufferView): string {
+  let bytes: Uint8Array;
+  if (source instanceof Uint8Array) {
+    bytes = source;
+  } else if (ArrayBuffer.isView(source)) {
+    bytes = new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+  } else if (Array.isArray(source)) {
+    bytes = Uint8Array.from(source);
+  } else {
     throw new TypeError('Expected Uint8Array');
   }
-  const len = source.length;
+  const len = bytes.length;
   if (len === 0) return '';
   let pbegin = 0;
-  while (pbegin < len && source[pbegin] === 0) {
+  while (pbegin < len && bytes[pbegin] === 0) {
     pbegin++;
   }
   if (pbegin === len) return '1'.repeat(pbegin);
   const remLen = len - pbegin;
   if (remLen <= SMALL_ENCODE_THRESHOLD) {
-    return encodeSmallBytes(source, pbegin, len);
+    return encodeSmallBytes(bytes, pbegin, len);
   }
   let hex = '0x';
   for (let i = pbegin; i < len; i++) {
-    hex += BYTE_TO_HEX[source[i] ?? 0] ?? '00';
+    hex += BYTE_TO_HEX[bytes[i] ?? 0] ?? '00';
   }
   const value = BigInt(hex);
   const maxDigits = Math.ceil(remLen * IFACTOR) + 1;
