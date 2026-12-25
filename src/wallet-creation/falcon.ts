@@ -4,13 +4,13 @@ import { shake256 } from '@noble/hashes/sha3.js';
 import { abytes, concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { falcon1024padded } from '@noble/post-quantum/falcon.js';
 import { mnemonicToSeedSync, validateMnemonic, wordlists } from 'bip39';
-import bs58 from 'bs58';
 
 import type { FalconVariant, WalletHash } from '../../proto/generated/txn_pb.js';
 import {
   deriveFalconAddress, falconSignatureSize, falconVariantFromKey, FALCON_VARIANT, WALLET_HASH
 } from '../shared/crypto/falcon-address.js';
 import { deriveChainId } from '../shared/network/chain-id.js';
+import { decodeBase58Fast, encodeBase58Fast } from '../shared/utils/base58.js';
 import type { KalvoraSigner } from '../sign/signer.js';
 
 export * from '../shared/crypto/falcon-address.js';
@@ -110,10 +110,10 @@ function restoreKeyPair(backup: BackupFields) {
   if (typeof backup.secretKey !== 'string' || backup.secretKey.length > Math.ceil(secretLength * 8 / Math.log2(58))) {
     throw new Error('Invalid Falcon backup secret key length');
   }
-  const secretKey = bs58.decode(backup.secretKey);
+  const secretKey = decodeBase58Fast(backup.secretKey);
   if (secretKey.length !== secretLength) throw new Error('Invalid Falcon backup secret key length');
   const publicKey = algo.getPublicKey(secretKey);
-  if (bs58.encode(deriveFalconAddress(publicKey, backup.walletHash)) !== backup.walletAddress) {
+  if (encodeBase58Fast(deriveFalconAddress(publicKey, backup.walletHash)) !== backup.walletAddress) {
     throw new Error('Backup address does not match the Falcon key and wallet hash');
   }
   return { publicKey, secretKey };
@@ -135,8 +135,8 @@ abstract class FalconSigner implements KalvoraSigner {
     this.walletHash = options.walletHash ?? WALLET_HASH.BLAKE3_256;
     this.#rawPublicKey = keys.publicKey;
     this.#secretKey = keys.secretKey;
-    this.publicKey = bs58.encode(keys.publicKey);
-    this.walletAddress = bs58.encode(deriveFalconAddress(keys.publicKey, this.walletHash));
+    this.publicKey = encodeBase58Fast(keys.publicKey);
+    this.walletAddress = encodeBase58Fast(deriveFalconAddress(keys.publicKey, this.walletHash));
   }
 
   get address(): string { return this.walletAddress; }
@@ -149,7 +149,7 @@ abstract class FalconSigner implements KalvoraSigner {
   protected backupFields(): BackupFields {
     return {
       variant: this.variant, walletHash: this.walletHash, networkName: this.networkName,
-      walletAddress: this.walletAddress, secretKey: bs58.encode(this.#secretKey)
+      walletAddress: this.walletAddress, secretKey: encodeBase58Fast(this.#secretKey)
     };
   }
 }

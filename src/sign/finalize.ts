@@ -15,7 +15,6 @@
  */
 
 import { clone, create, isMessage, toBinary, type Message } from '@bufbuild/protobuf';
-import bs58 from 'bs58';
 
 import { CoinTXNSchema, FeePayerSchema, WalletRegistrationSchema, WalletWitnessSchema, type BaseTXN, type CoinTXN, type PublicKey, type WalletHash, type WalletPolicy, type WalletRegistration } from '../../proto/generated/txn_pb.js';
 import { getSchemaForTypeName } from '../adapter/serialization.js';
@@ -23,6 +22,7 @@ import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-ac
 import { decodeWalletAddress, deriveFalconAddress, falconSignatureSize, falconVariantFromKey } from '../shared/crypto/falcon-address.js';
 import { signTransactionData, createTransactionHash } from '../shared/crypto/signature-utils.js';
 import { assertTransactionTimeBounds } from '../shared/tx/expiry.js';
+import { encodeBase58Fast } from '../shared/utils/base58.js';
 import { bytesEqual } from '../shared/utils/byte-utils.js';
 import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 import { derivePolicyAddress, policyAllowsExpiry, policyAuthorization } from '../wallet-registration/policy.js';
@@ -54,7 +54,7 @@ function assertUnchanged(a: Uint8Array, b: Uint8Array): void {
 }
 
 export async function singleProof(signer: KalvoraSigner, address: Uint8Array, bytes: Uint8Array, chainId: Uint8Array, requireKey = false) {
-  if (!signer.walletAddress || bs58.encode(address) !== signer.walletAddress) throw new Error('Signer does not control the selected wallet address');
+  if (!signer.walletAddress || encodeBase58Fast(address) !== signer.walletAddress) throw new Error('Signer does not control the selected wallet address');
   if (signer.chainId && (signer.chainId.length !== chainId.length || signer.chainId.some((v, i) => v !== chainId[i]))) {
     throw new Error('Signer chainId does not match the transaction');
   }
@@ -64,7 +64,7 @@ export async function singleProof(signer: KalvoraSigner, address: Uint8Array, by
   if (signer.variant !== undefined && signer.variant !== variant) throw new Error('Signer variant does not match its Falcon key');
   if (raw) {
     const hash = signer.walletHash ?? selectedWalletHash(raw, signer.walletAddress);
-    if (bs58.encode(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
+    if (encodeBase58Fast(deriveFalconAddress(raw, hash)) !== signer.walletAddress) throw new Error('Signer key does not match its wallet address');
   }
   const signature = (await signer.sign(bytes.slice())).slice();
   if (variant === undefined ? signature.length !== 1280 : signature.length !== falconSignatureSize(variant)) {
@@ -80,7 +80,7 @@ async function signRegistered(key: PublicKey, signer: TransactionSigner, bytes: 
   }
   if (!('policy' in signer)) return { signature: await singleProof(signer, key.walletAddress, bytes, chainId, requireKey), witnesses: [], multisig: false };
   const { policy, walletHash, members } = signer;
-  if (bs58.encode(derivePolicyAddress(policy, walletHash)) !== bs58.encode(key.walletAddress)) throw new Error('Policy does not match signer address');
+  if (encodeBase58Fast(derivePolicyAddress(policy, walletHash)) !== encodeBase58Fast(key.walletAddress)) throw new Error('Policy does not match signer address');
   const authorization = policyAuthorization(policy, members.map(m => m.slot));
   if (!authorization) {
     throw new Error('Selected witnesses do not satisfy a policy pattern');
@@ -91,7 +91,7 @@ async function signRegistered(key: PublicKey, signer: TransactionSigner, bytes: 
     if (!member) throw new Error('Unknown policy member slot');
     if (requireKey) {
       const raw = memberSigner.rawPublicKey ?? decodeFalconPublicKey(memberSigner.publicKey);
-      const encoded = bs58.encode(raw);
+      const encoded = encodeBase58Fast(raw);
       if (seen.has(encoded)) throw new Error('Policy members must control distinct Falcon keys');
       seen.add(encoded);
     }
@@ -127,7 +127,7 @@ export async function countersignTransaction<T extends Message & { base?: BaseTX
   txn: T, sponsor: KalvoraSigner, nonce: bigint, context?: TransactionContext
 ): Promise<T> {
   if (!sponsor.walletAddress || !txn.base?.publicKey?.walletAddress) throw new Error('Sponsorship requires registered wallet identities');
-  if (bs58.encode(txn.base.publicKey.walletAddress) === sponsor.walletAddress) throw new Error('Sponsor must differ from the owner');
+  if (encodeBase58Fast(txn.base.publicKey.walletAddress) === sponsor.walletAddress) throw new Error('Sponsor must differ from the owner');
   if (nonce <= 0n || nonce > 0xffffffffffffffffn) throw new Error('Sponsor nonce must be a positive uint64');
   const selected = signingContext(sponsor, context);
   const schema = getSchemaForTypeName(txn.$typeName);
@@ -245,7 +245,7 @@ export function getSponsorSigningBytes<T extends Message & { base?: BaseTXN }>(t
     assertAuthenticationBudget(txn);
     const key = payer?.publicKey;
     if (!key?.walletAddress || key.single.length || key.multi || key.governanceAuth || key.smartContractAuth || key.parentContract !== undefined ||
-        bs58.encode(key.walletAddress) === bs58.encode(txn.base.publicKey.walletAddress)) {
+        encodeBase58Fast(key.walletAddress) === encodeBase58Fast(txn.base.publicKey.walletAddress)) {
       throw new Error('Sponsor must use a distinct registered single-key wallet address');
     }
   }
@@ -319,10 +319,10 @@ export async function signAndFinalize<T extends { base?: BaseTXN }>(
       if (identity.case === 'falcon') {
         const { rawPublicKey, variant } = identity.value;
         if (variant !== falconVariantFromKey(rawPublicKey) || !proof.signature ||
-            bs58.encode(deriveFalconAddress(rawPublicKey, registration.walletHash)) !== bs58.encode(base.publicKey.walletAddress ?? new Uint8Array()) ||
+            encodeBase58Fast(deriveFalconAddress(rawPublicKey, registration.walletHash)) !== encodeBase58Fast(base.publicKey.walletAddress ?? new Uint8Array()) ||
             !verifyFalconSignature(rawPublicKey, bytes, proof.signature)) throw new Error('Invalid single-key registration proof');
       } else if (identity.case !== 'policy' || !proof.witnesses.length ||
-          bs58.encode(derivePolicyAddress(identity.value, registration.walletHash)) !== bs58.encode(base.publicKey.walletAddress ?? new Uint8Array())) {
+          encodeBase58Fast(derivePolicyAddress(identity.value, registration.walletHash)) !== encodeBase58Fast(base.publicKey.walletAddress ?? new Uint8Array())) {
         throw new Error('Invalid policy registration proof');
       }
     }
