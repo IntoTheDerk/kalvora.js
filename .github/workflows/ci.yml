@@ -13,7 +13,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  static-and-build:
+    name: static and build (node 24)
+    runs-on: [self-hosted, gcp-public]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            proto/package-lock.json
+      - run: npm ci
+        env:
+          KALVORA_SKIP_PREPARE: '1'
+      - run: npm ci --prefix proto
+      - run: npm run build:proto
+      - name: Run type-check, lint, and build concurrently
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+
+          npm run type-check >"$log_dir/type-check.log" 2>&1 &
+          pid_typecheck=$!
+          npm run lint:check >"$log_dir/lint.log" 2>&1 &
+          pid_lint=$!
+          npx tsx scripts/build.ts --skip-checks --skip-proto >"$log_dir/build.log" 2>&1 &
+          pid_build=$!
+
+          status=0
+          wait_step() {
+            local name="$1"
+            local pid="$2"
+            local rc=0
+            wait "$pid" || rc=$?
+            echo "::group::$name (exit $rc)"
+            cat "$log_dir/$name.log"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::$name failed with exit code $rc"
+              status=1
+            fi
+          }
+
+          wait_step type-check "$pid_typecheck"
+          wait_step lint "$pid_lint"
+          wait_step build "$pid_build"
+          exit "$status"
+
+  test:
     name: validate (node ${{ matrix.node }})
     runs-on: [self-hosted, gcp-public]
     strategy:
@@ -31,11 +84,11 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             proto/package-lock.json
-      - run: npm ci
-      - run: npm ci --prefix proto
-      - run: npm run build:proto
-      - run: npm run validate
-      - run: npm run build
+      - run: npm ci --no-audit --no-fund
+        env:
+          KALVORA_SKIP_PREPARE: '1'
+      - run: npm ci --prefix proto --no-audit --no-fund && npm run build:proto
+      - run: npx vitest run --no-typecheck
 
   attribution:
     name: no AI attribution

@@ -575,7 +575,11 @@ function showBuildInfo(): void {
   log('  • Declaration maps: Generated', colors.reset);
 }
 
-async function build(skipDependencyCheck: boolean = false): Promise<void> {
+async function build(
+  skipDependencyCheck: boolean = false,
+  skipChecks: boolean = false,
+  skipProto: boolean = false
+): Promise<void> {
   const startTime = Date.now();
   
   log('🚀 Starting Kalvora JS SDK TypeScript build...', colors.bright);
@@ -589,9 +593,23 @@ async function build(skipDependencyCheck: boolean = false): Promise<void> {
     }
     
     cleanDist();
-    buildProtobuf();
-    lintCode();
-    typeCheck();
+    if (skipProto) {
+      const generatedPath = join(projectRoot, 'proto', 'generated');
+      const expectedOutputs = ['txn_pb.js', 'kal_api_pb.js', 'validator_pb.js', 'guardian_pb.js'];
+      const missing = expectedOutputs.filter(file => !existsSync(join(generatedPath, file)));
+      if (missing.length > 0) {
+        throw new Error(`--skip-proto requires generated protobuf files; missing: ${missing.join(', ')}`);
+      }
+      log('⏭️  Skipping protobuf build (--skip-proto; generated files verified)', colors.yellow);
+    } else {
+      buildProtobuf();
+    }
+    if (skipChecks) {
+      log('⏭️  Skipping lint and type-check (--skip-checks)', colors.yellow);
+    } else {
+      lintCode();
+      typeCheck();
+    }
     compileTypeScript();
     copyProtoFiles();
     generateESM();
@@ -665,6 +683,8 @@ case '-h':
   log('Options:', colors.reset);
   log('  --skip-deps   - Skip dependency check and auto-fix (faster)', colors.reset);
   log('  --fast        - Alias for --skip-deps', colors.reset);
+  log('  --skip-checks - Skip ESLint and tsc --noEmit (or KALVORA_BUILD_SKIP_CHECKS=1)', colors.reset);
+  log('  --skip-proto  - Skip protobuf codegen if proto/generated is ready (or KALVORA_BUILD_SKIP_PROTO=1)', colors.reset);
   break;
 default:
   if (actualCommand) {
@@ -672,9 +692,11 @@ default:
     log('Run "npm run build help" for available commands', colors.yellow);
     process.exit(1);
   } else {
-    // Check for skip dependency check flag
+    // Check for skip flags (opt-in only; default build keeps all checks).
     const skipDependencyCheck = options.includes('--skip-deps') || options.includes('--fast');
-    await build(skipDependencyCheck);
+    const skipChecks = options.includes('--skip-checks') || process.env.KALVORA_BUILD_SKIP_CHECKS === '1';
+    const skipProto = options.includes('--skip-proto') || process.env.KALVORA_BUILD_SKIP_PROTO === '1';
+    await build(skipDependencyCheck, skipChecks, skipProto);
   }
   break;
 }
