@@ -37,6 +37,33 @@ export interface TokenInfo {
   } | undefined;
 }
 
+function isDefaultGrpcConfig(options: GRPCConfig): boolean {
+  return (
+    typeof options === 'object' &&
+    options !== null &&
+    Object.getPrototypeOf(options) === Object.prototype &&
+    Reflect.ownKeys(options).length === 0
+  );
+}
+
+/**
+ * Fetch token fee info directly from the validator without reading or populating the handler cache.
+ */
+export async function fetchTokenFeeInfoUncached(
+  params: { contractIds: string[]; includeRates?: boolean; includeContractFees?: boolean },
+  options: GRPCConfig = {}
+): Promise<TokenFeeInfoResponse> {
+  if (!params.contractIds || params.contractIds.length === 0) {
+    throw new Error('Contract IDs array is required and cannot be empty');
+  }
+
+  try {
+    return await getValidatorTokenFeeInfo(params, options);
+  } catch (error) {
+    throw new Error(`Failed to get token fee info: ${(error as Error).message}`);
+  }
+}
+
 /**
  * Token Info Handler Service
  * Centralized token information handling
@@ -66,30 +93,31 @@ export class TokenInfoHandler {
 
     // Create cache key
     const cacheKey = this.createCacheKey(params);
+    // Only cache default validator configs; custom GRPCConfig objects can contain non-serializable transports/fetchers.
+    const useCache = this.enableCache && isDefaultGrpcConfig(options);
     
     // Check cache first
-    if (this.enableCache && this.cache.has(cacheKey)) {
+    if (useCache) {
       const cached = this.cache.get(cacheKey);
-      if (cached && Date.now() - cached.timestamp < this.cacheTimeout) {
-        return cached.data;
+      if (cached) {
+        if (Date.now() - cached.timestamp < this.cacheTimeout) {
+          return cached.data;
+        }
+        this.cache.delete(cacheKey);
       }
     }
 
-    try {
-      const response = await getValidatorTokenFeeInfo(params, options);
-      
-      // Cache the result
-      if (this.enableCache) {
-        this.cache.set(cacheKey, {
-          data: response,
-          timestamp: Date.now()
-        });
-      }
-      
-      return response;
-    } catch (error) {
-      throw new Error(`Failed to get token fee info: ${(error as Error).message}`);
+    const response = await fetchTokenFeeInfoUncached(params, options);
+
+    // Cache the result
+    if (useCache) {
+      this.cache.set(cacheKey, {
+        data: response,
+        timestamp: Date.now()
+      });
     }
+
+    return response;
   }
 
   /**

@@ -66,10 +66,12 @@ interface ReadableStreamController {
   error: (error: Error) => void;
 }
 
-class MinimalReader {
+export class MinimalReader {
   private chunks: Uint8Array[] = [];
   private done = false;
   private streamClosed = false;
+  private hasError = false;
+  private streamError: unknown;
   private underlyingSource: UnderlyingSource | null = null;
   private controller: ReadableStreamController | null = null;
   private pullPromise: Promise<void> | null = null;
@@ -94,6 +96,8 @@ class MinimalReader {
         },
         error: (err: Error) => {
           logger.error('[RN Reader] Controller.error() called', { module: 'grpc-web-fetch', error: err instanceof Error ? err.message : String(err) });
+          this.hasError = true;
+          this.streamError = err;
           this.streamClosed = true;
           this.done = true;
         }
@@ -118,6 +122,12 @@ class MinimalReader {
   }
 
   async read(): Promise<{ done: true; value?: undefined } | { done: false; value: Uint8Array }> {
+    // If the stream has errored, reject with the recorded error instead of returning EOF
+    if (this.hasError) {
+      this.done = true;
+      throw this.streamError;
+    }
+
     // If we have chunks available, return the first one
     if (this.chunks.length > 0) {
       const chunk = this.chunks.shift();
@@ -140,6 +150,11 @@ class MinimalReader {
           await result;
         }
 
+        if (this.hasError) {
+          this.done = true;
+          throw this.streamError;
+        }
+
         // After pull, check if we got chunks
         if (this.chunks.length > 0) {
           const chunk = this.chunks.shift();
@@ -148,10 +163,14 @@ class MinimalReader {
           }
         }
       } catch (err) {
-        logger.error('[RN Reader] pull() failed', { module: 'grpc-web-fetch', error: err instanceof Error ? err.message : String(err) });
-        this.streamClosed = true;
-        this.done = true;
-        return { done: true, value: undefined };
+        if (!this.hasError) {
+          logger.error('[RN Reader] pull() failed', { module: 'grpc-web-fetch', error: err instanceof Error ? err.message : String(err) });
+          this.hasError = true;
+          this.streamError = err;
+          this.streamClosed = true;
+          this.done = true;
+        }
+        throw err;
       }
     }
 
