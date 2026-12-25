@@ -183,12 +183,21 @@ describe('base58 fast parity against bs58', () => {
   });
 
   it('matches TypeError checks on invalid argument types', () => {
-    expect(() => decodeBase58Fast(123 as unknown as string)).toThrow(TypeError);
-    expect(() => decodeBase58Fast(123 as unknown as string)).toThrow('Expected String');
-    expect(() => decodeBase58UnsafeFast(null as unknown as string)).toThrow(TypeError);
+    for (const invalid of [123, null, undefined, {}, new Uint8Array(4)]) {
+      expect(() => decodeBase58Fast(invalid as unknown as string)).toThrow(TypeError);
+      expect(() => decodeBase58Fast(invalid as unknown as string)).toThrow('Expected String');
+      expect(() => bs58.decode(invalid as unknown as string)).toThrow(TypeError);
+      expect(() => bs58.decode(invalid as unknown as string)).toThrow('Expected String');
+      expect(() => decodeBase58UnsafeFast(invalid as unknown as string)).toThrow(TypeError);
+      expect(() => decodeBase58UnsafeFast(invalid as unknown as string)).toThrow('Expected String');
+      expect(() => bs58.decodeUnsafe(invalid as unknown as string)).toThrow(TypeError);
+      expect(() => bs58.decodeUnsafe(invalid as unknown as string)).toThrow('Expected String');
+    }
     for (const invalid of [null, undefined, 'abc', {}, new ArrayBuffer(4)]) {
       expect(() => encodeBase58Fast(invalid as unknown as Uint8Array)).toThrow(TypeError);
       expect(() => encodeBase58Fast(invalid as unknown as Uint8Array)).toThrow('Expected Uint8Array');
+      expect(() => bs58.encode(invalid as unknown as Uint8Array)).toThrow(TypeError);
+      expect(() => bs58.encode(invalid as unknown as Uint8Array)).toThrow('Expected Uint8Array');
     }
   });
 
@@ -255,7 +264,7 @@ describe('base58 fast parity against bs58', () => {
       new Uint8Array(backing.buffer, 13, 75)
     ];
     for (const view of views) {
-      expect(encodeBase58Fast(view)).toBe(bs58.encode(view));
+      expect(encodeBase58Fast(view)).toBe(bs58.encode(view as unknown as Uint8Array));
     }
   });
 
