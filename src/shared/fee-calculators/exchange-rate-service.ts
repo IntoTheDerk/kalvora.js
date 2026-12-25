@@ -5,7 +5,7 @@
 
 import { Decimal } from 'decimal.js';
 
-import { getTokenFeeInfo } from '../../api/handler/token-info/service.js';
+import { fetchTokenFeeInfoUncached } from '../../api/handler/token-info/service.js';
 import type { GRPCConfig } from '../../types/index.js';
 import { logger } from '../monitoring/index.js';
 
@@ -77,7 +77,7 @@ export class ExchangeRateService {
     }
 
     try {
-      const response = await getTokenFeeInfo({
+      const response = await fetchTokenFeeInfoUncached({
         contractIds: [contractId],
         includeRates: true,
         includeContractFees: false

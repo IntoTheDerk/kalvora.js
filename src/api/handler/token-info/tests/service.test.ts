@@ -156,9 +156,9 @@ describe('TokenInfoHandler and ExchangeRateService cache isolation (real handler
     expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).size).toBe(0);
   });
 
-  it('does not pollute or hit the default cache when options contain own undefined, symbol, or inherited keys', async () => {
+  it('does not pollute or hit the default cache when options contain own undefined, non-enumerable, symbol, or inherited keys', async () => {
     const defaultUrl = 'https://kal-proto.visiondynamics.ch';
-    const rates = [RATE_4, RATE_6, RATE_5, RATE_5];
+    const rates = [RATE_4, RATE_6, RATE_5, RATE_4, RATE_5];
     let defaultCalls = 0;
 
     responders.set(defaultUrl, async () => {
@@ -168,22 +168,43 @@ describe('TokenInfoHandler and ExchangeRateService cache isolation (real handler
     });
 
     const ownUndefined = { foo: undefined } as GRPCConfig;
+    const nonEnumerableConfig = Object.defineProperty({}, 'host', {
+      value: 'non-enumerable.validator.local',
+      enumerable: false
+    }) as GRPCConfig;
     const inheritedConfig = Object.create({ host: 'inherited.validator.local' }) as GRPCConfig;
     const symbolKey = Symbol('custom');
     const symbolConfig = { [symbolKey]: true } as GRPCConfig;
 
     const first = await ExchangeRateService.getExchangeRate(CONTRACT_ID, ownUndefined);
+    const fromNonEnumerable = await ExchangeRateService.getExchangeRate(CONTRACT_ID, nonEnumerableConfig);
     const fromInherited = await ExchangeRateService.getExchangeRate(CONTRACT_ID, inheritedConfig);
     const fromSymbol = await ExchangeRateService.getExchangeRate(CONTRACT_ID, symbolConfig);
     const defaultRate = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
 
     expect(first.equals(new Decimal('4'))).toBe(true);
-    expect(fromInherited.equals(new Decimal('6'))).toBe(true);
-    expect(fromSymbol.equals(new Decimal('5'))).toBe(true);
+    expect(fromNonEnumerable.equals(new Decimal('6'))).toBe(true);
+    expect(fromInherited.equals(new Decimal('5'))).toBe(true);
+    expect(fromSymbol.equals(new Decimal('4'))).toBe(true);
     expect(defaultRate.equals(new Decimal('5'))).toBe(true);
-    expect(callsByBaseUrl.get(defaultUrl)).toBe(4);
-    expect(tokenInfoHandler.getCacheStats().size).toBe(1);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(5);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
     expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).get(CONTRACT_ID)?.toFixed()).toBe('5');
+
+    const params = {
+      contractIds: [CONTRACT_ID],
+      includeRates: true,
+      includeContractFees: false
+    };
+    await tokenInfoHandler.getTokenFeeInfo(params, ownUndefined);
+    await tokenInfoHandler.getTokenFeeInfo(params, nonEnumerableConfig);
+    await tokenInfoHandler.getTokenFeeInfo(params, inheritedConfig);
+    await tokenInfoHandler.getTokenFeeInfo(params, symbolConfig);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+
+    await tokenInfoHandler.getTokenFeeInfo(params);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(1);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(10);
   });
 
   it('does not poison either cache when a lookup rejects', async () => {
@@ -209,14 +230,85 @@ describe('TokenInfoHandler and ExchangeRateService cache isolation (real handler
     expect(callsByBaseUrl.get(defaultUrl)).toBe(2);
   });
 
+  it('retries immediately after a missing token response and succeeds once the validator recovers', async () => {
+    const defaultUrl = 'https://kal-proto.visiondynamics.ch';
+    let attempt = 0;
+
+    responders.set(defaultUrl, async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return create(TokenFeeInfoResponseSchema, { tokens: [] });
+      }
+      return makeRateResponse(CONTRACT_ID, RATE_5);
+    });
+
+    await expect(ExchangeRateService.getExchangeRate(CONTRACT_ID)).rejects.toThrow(
+      `No exchange rate returned for contract ${CONTRACT_ID}`
+    );
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).size).toBe(0);
+
+    const recovered = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
+    expect(recovered.equals(new Decimal('5'))).toBe(true);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(2);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).get(CONTRACT_ID)?.toFixed()).toBe('5');
+  });
+
+  it('retries immediately after a "0" rate response and succeeds once the validator recovers', async () => {
+    const defaultUrl = 'https://kal-proto.visiondynamics.ch';
+    let attempt = 0;
+
+    responders.set(defaultUrl, async () => {
+      attempt += 1;
+      return makeRateResponse(CONTRACT_ID, attempt === 1 ? '0' : RATE_5);
+    });
+
+    await expect(ExchangeRateService.getExchangeRate(CONTRACT_ID)).rejects.toThrow(
+      `Exchange rate must be positive for contract ${CONTRACT_ID}, got "0"`
+    );
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).size).toBe(0);
+
+    const recovered = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
+    expect(recovered.equals(new Decimal('5'))).toBe(true);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(2);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).get(CONTRACT_ID)?.toFixed()).toBe('5');
+  });
+
+  it('retries immediately after a "1e18" rate response and succeeds once the validator recovers', async () => {
+    const defaultUrl = 'https://kal-proto.visiondynamics.ch';
+    let attempt = 0;
+
+    responders.set(defaultUrl, async () => {
+      attempt += 1;
+      return makeRateResponse(CONTRACT_ID, attempt === 1 ? '1e18' : RATE_5);
+    });
+
+    await expect(ExchangeRateService.getExchangeRate(CONTRACT_ID)).rejects.toThrow(
+      `Invalid exchange rate "1e18" returned for contract ${CONTRACT_ID}`
+    );
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).size).toBe(0);
+
+    const recovered = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
+    expect(recovered.equals(new Decimal('5'))).toBe(true);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(2);
+    expect(tokenInfoHandler.getCacheStats().size).toBe(0);
+    expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).get(CONTRACT_ID)?.toFixed()).toBe('5');
+  });
+
   it('ignores and evicts expired entries from both caches', async () => {
     vi.useFakeTimers();
     const defaultUrl = 'https://kal-proto.visiondynamics.ch';
+    const rates = [RATE_4, RATE_5, RATE_6, RATE_5];
     let call = 0;
 
     responders.set(defaultUrl, async () => {
+      const rate = rates[call] ?? RATE_5;
       call += 1;
-      return makeRateResponse(CONTRACT_ID, call === 1 ? RATE_4 : RATE_5);
+      return makeRateResponse(CONTRACT_ID, rate);
     });
 
     const params = {
@@ -236,13 +328,14 @@ describe('TokenInfoHandler and ExchangeRateService cache isolation (real handler
     expect(callsByBaseUrl.get(defaultUrl)).toBe(2);
 
     const rate1 = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
-    expect(rate1.equals(new Decimal('5'))).toBe(true);
+    expect(rate1.equals(new Decimal('6'))).toBe(true);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(3);
 
     vi.advanceTimersByTime(300001);
     expect(ExchangeRateService.getCachedExchangeRates([CONTRACT_ID]).size).toBe(0);
 
     const rate2 = await ExchangeRateService.getExchangeRate(CONTRACT_ID);
     expect(rate2.equals(new Decimal('5'))).toBe(true);
-    expect(callsByBaseUrl.get(defaultUrl)).toBe(3);
+    expect(callsByBaseUrl.get(defaultUrl)).toBe(4);
   });
 });

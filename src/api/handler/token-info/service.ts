@@ -47,6 +47,24 @@ function isDefaultGrpcConfig(options: GRPCConfig): boolean {
 }
 
 /**
+ * Fetch token fee info directly from the validator without reading or populating the handler cache.
+ */
+export async function fetchTokenFeeInfoUncached(
+  params: { contractIds: string[]; includeRates?: boolean; includeContractFees?: boolean },
+  options: GRPCConfig = {}
+): Promise<TokenFeeInfoResponse> {
+  if (!params.contractIds || params.contractIds.length === 0) {
+    throw new Error('Contract IDs array is required and cannot be empty');
+  }
+
+  try {
+    return await getValidatorTokenFeeInfo(params, options);
+  } catch (error) {
+    throw new Error(`Failed to get token fee info: ${(error as Error).message}`);
+  }
+}
+
+/**
  * Token Info Handler Service
  * Centralized token information handling
  */
@@ -89,21 +107,17 @@ export class TokenInfoHandler {
       }
     }
 
-    try {
-      const response = await getValidatorTokenFeeInfo(params, options);
-      
-      // Cache the result
-      if (useCache) {
-        this.cache.set(cacheKey, {
-          data: response,
-          timestamp: Date.now()
-        });
-      }
-      
-      return response;
-    } catch (error) {
-      throw new Error(`Failed to get token fee info: ${(error as Error).message}`);
+    const response = await fetchTokenFeeInfoUncached(params, options);
+
+    // Cache the result
+    if (useCache) {
+      this.cache.set(cacheKey, {
+        data: response,
+        timestamp: Date.now()
+      });
     }
+
+    return response;
   }
 
   /**

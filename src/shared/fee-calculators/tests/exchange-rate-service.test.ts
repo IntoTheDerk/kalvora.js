@@ -1,15 +1,15 @@
 import { Decimal } from 'decimal.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getTokenFeeInfo } from '../../../api/handler/token-info/service.js';
+import { fetchTokenFeeInfoUncached } from '../../../api/handler/token-info/service.js';
 import { ExchangeRateService } from '../exchange-rate-service.js';
 import { UniversalFeeCalculator } from '../universal-fee-calculator.js';
 
 vi.mock('../../../api/handler/token-info/service.js', () => ({
-  getTokenFeeInfo: vi.fn()
+  fetchTokenFeeInfoUncached: vi.fn()
 }));
 
-const mockedGetTokenFeeInfo = vi.mocked(getTokenFeeInfo);
+const mockedGetTokenFeeInfo = vi.mocked(fetchTokenFeeInfoUncached);
 
 describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
   beforeEach(() => {
@@ -27,7 +27,7 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
           authorized: true
         }
       ]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
     const first = await UniversalFeeCalculator.getExchangeRate('$TEST+0000');
     const second = await ExchangeRateService.getExchangeRate('$TEST+0000');
@@ -49,10 +49,10 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
     mockedGetTokenFeeInfo
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$TOK+0000', rate: '4000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>)
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$TOK+0000', rate: '5000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
     const opts = { host: 'custom.validator.local' };
     const rate1 = await UniversalFeeCalculator.getExchangeRate('$TOK+0000', opts);
@@ -72,35 +72,35 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
   it('throws when the validator returns no matching token or zero/invalid rate instead of returning 1.0', async () => {
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: []
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
     await expect(UniversalFeeCalculator.getExchangeRate('$MISSING+0000')).rejects.toThrow(
       'No exchange rate returned for contract $MISSING+0000'
     );
 
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: [{ contractId: '$ZERO+0000', rate: '0' }]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
     await expect(UniversalFeeCalculator.getExchangeRate('$ZERO+0000')).rejects.toThrow(
       'Exchange rate must be positive for contract $ZERO+0000'
     );
 
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: [{ contractId: '$BAD+0000', rate: 'not-a-number' }]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
     await expect(UniversalFeeCalculator.getExchangeRate('$BAD+0000')).rejects.toThrow(
       'Invalid exchange rate "not-a-number" returned for contract $BAD+0000'
     );
 
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: [{ contractId: '$EMPTY+0000', rate: '' }]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
     await expect(UniversalFeeCalculator.getExchangeRate('$EMPTY+0000')).rejects.toThrow(
       'No exchange rate returned for contract $EMPTY+0000'
     );
 
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: [{ contractId: '$ZEROS+0000', rate: '0000' }]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
     await expect(UniversalFeeCalculator.getExchangeRate('$ZEROS+0000')).rejects.toThrow(
       'Exchange rate must be positive for contract $ZEROS+0000'
     );
@@ -124,7 +124,7 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
     for (const invalidRate of invalidRates) {
       mockedGetTokenFeeInfo.mockResolvedValueOnce({
         tokens: [{ contractId: '$INVALID+0000', rate: invalidRate }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
       await expect(ExchangeRateService.getExchangeRate('$INVALID+0000')).rejects.toThrow(
         `Invalid exchange rate "${invalidRate}" returned for contract $INVALID+0000`
@@ -140,7 +140,7 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
 
     mockedGetTokenFeeInfo.mockResolvedValueOnce({
       tokens: [{ contractId: '$HIGHPREC+0000', rate: rawRate }]
-    } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+    } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
     const rate = await ExchangeRateService.getExchangeRate('$HIGHPREC+0000');
 
@@ -152,13 +152,13 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
     mockedGetTokenFeeInfo
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$TINY+0000', rate: '1' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>)
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$INT+0000', rate: '120000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>)
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$LEADZERO+0000', rate: '002500000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
     const tiny = await ExchangeRateService.getExchangeRate('$TINY+0000');
     const whole = await ExchangeRateService.getExchangeRate('$INT+0000');
@@ -173,13 +173,13 @@ describe('ExchangeRateService / UniversalFeeCalculator.getExchangeRate', () => {
     mockedGetTokenFeeInfo
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$OPT+0000', rate: '4000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>)
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$OPT+0000', rate: '5000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>)
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>)
       .mockResolvedValueOnce({
         tokens: [{ contractId: '$OPT+0000', rate: '6000000000000000000' }]
-      } as Awaited<ReturnType<typeof getTokenFeeInfo>>);
+      } as Awaited<ReturnType<typeof fetchTokenFeeInfoUncached>>);
 
     const ownUndefined = { foo: undefined } as Parameters<typeof ExchangeRateService.getExchangeRate>[1];
     const inherited = Object.create({ host: 'inherited.validator.local' }) as Parameters<typeof ExchangeRateService.getExchangeRate>[1];
