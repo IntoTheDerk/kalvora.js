@@ -204,6 +204,7 @@ describe('Wallet Creation Integration Tests', () => {
     it('should create wallets within reasonable time', async () => {
       const mnemonic = generateMnemonicPhrase(12);
       
+      let succeeded = 0;
       const result = await benchmark(
         'Wallet Creation Performance',
         async () => {
@@ -212,6 +213,7 @@ describe('Wallet Creation Integration Tests', () => {
             mnemonic
           });
           wallet.secureClear();
+          succeeded++;
           return wallet;
         },
         {
@@ -220,6 +222,7 @@ describe('Wallet Creation Integration Tests', () => {
         }
       );
 
+      expect(succeeded).toBe(2);
       expect(result.averageTime).toBeLessThan(1000); // Should be under 1 second
       expect(result.iterations).toBe(2);
     });
@@ -227,6 +230,7 @@ describe('Wallet Creation Integration Tests', () => {
     it('should derive multiple wallets efficiently', async () => {
       const mnemonic = generateMnemonicPhrase(12);
       
+      let succeeded = 0;
       const result = await benchmark(
         'Multiple Wallet Derivation Performance',
         async () => {
@@ -236,16 +240,18 @@ describe('Wallet Creation Integration Tests', () => {
             count: 3
           });
           wallets.forEach(wallet => wallet.secureClear());
+          succeeded++;
           return wallets;
         },
         {
-          iterations: 1,
+          iterations: 2,
           warmupIterations: 0
         }
       );
 
-      expect(result.averageTime).toBeLessThan(5000); // Should be under 5 seconds
-      expect(result.iterations).toBe(1);
+      expect(succeeded).toBe(2);
+      expect(result.averageTime).toBeLessThan(1500); // Should be under 1.5 seconds (500ms/wallet)
+      expect(result.iterations).toBe(2);
     });
   });
 

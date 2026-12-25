@@ -356,16 +356,19 @@ describe('Transaction Integration Tests', () => {
         baseFee: '1000000000' // Manual fee
       };
 
+      let succeeded = 0;
       const result = await benchmark(
         'Transaction Creation Performance',
         async () => {
-          return await createCoinTXN(
+          const transaction = await createCoinTXN(
             inputs,
             outputs,
             contractId,
             feeConfig,
             'Performance test'
           );
+          succeeded++;
+          return transaction;
         },
         {
           iterations: 2,
@@ -373,6 +376,7 @@ describe('Transaction Integration Tests', () => {
         }
       );
 
+      expect(succeeded).toBe(2);
       expect(result.averageTime).toBeLessThan(5000); // Should be under 5 seconds
       expect(result.iterations).toBe(2);
     });
@@ -399,6 +403,7 @@ describe('Transaction Integration Tests', () => {
         baseFee: '1000000000' // Manual fee
       };
 
+      let succeeded = 0;
       const result = await benchmark.benchmark(
         'Batch Transaction Creation',
         async () => {
@@ -413,16 +418,18 @@ describe('Transaction Integration Tests', () => {
             );
             transactions.push(transaction);
           }
+          succeeded++;
           return transactions;
         },
         {
-          iterations: 1,
+          iterations: 2,
           warmupIterations: 0
         }
       );
 
-      expect(result.averageTime).toBeLessThan(15000); // Should be under 15 seconds
-      expect(result.iterations).toBe(1);
+      expect(succeeded).toBe(2);
+      expect(result.averageTime).toBeLessThan(6000); // Should be under 6 seconds (3s/tx)
+      expect(result.iterations).toBe(2);
     });
   });
 
