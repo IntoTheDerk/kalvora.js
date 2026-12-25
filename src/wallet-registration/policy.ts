@@ -1,8 +1,8 @@
 import { toBinary } from '@bufbuild/protobuf';
-import bs58 from 'bs58';
 
 import { WalletHash, WalletPolicySchema, type WalletPolicy } from '../../proto/generated/txn_pb.js';
 import { decodeWalletAddress, deriveFalconAddress, hashWalletIdentity } from '../shared/crypto/falcon-address.js';
+import { encodeBase58Fast } from '../shared/utils/base58.js';
 
 import { selectMultisigWitnessSlots, validateClassPolicy } from './class-policy.js';
 
@@ -40,7 +40,7 @@ export function encodePolicyDescriptor(policy: WalletPolicy, walletHash: WalletH
   u32(policy.members.length);
   const addresses = new Set<string>();
   for (const { classId, walletAddress } of policy.members) {
-    const address = bs58.encode(walletAddress);
+    const address = encodeBase58Fast(walletAddress);
     decodeWalletAddress(address);
     if (addresses.has(address)) throw new Error('Duplicate policy member address');
     addresses.add(address);
@@ -74,11 +74,11 @@ export function validatePolicyMemberKeys(policy: WalletPolicy, keys: readonly Po
   if (keys.length !== policy.members.length) throw new Error('Supply one registered single-key identity per policy member');
   const seen = new Set<string>();
   keys.forEach(({ rawPublicKey, walletHash }, slot) => {
-    const key = bs58.encode(rawPublicKey);
+    const key = encodeBase58Fast(rawPublicKey);
     if (seen.has(key)) throw new Error('Policy members must control distinct Falcon keys');
     seen.add(key);
     const member = policy.members[slot];
-    if (!member || bs58.encode(deriveFalconAddress(rawPublicKey, walletHash)) !== bs58.encode(member.walletAddress)) {
+    if (!member || encodeBase58Fast(deriveFalconAddress(rawPublicKey, walletHash)) !== encodeBase58Fast(member.walletAddress)) {
       throw new Error(`Falcon key does not derive the address at policy slot ${slot}`);
     }
   });

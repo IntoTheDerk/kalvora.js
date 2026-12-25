@@ -1,10 +1,10 @@
 import { clone, create, isMessage, toBinary, type Message } from '@bufbuild/protobuf';
-import bs58 from 'bs58';
 
 import { CoinTXNSchema, WalletPolicySchema, WalletRegistrationSchema, WalletWitnessSchema, type BaseTXN, type WalletHash, type WalletPolicy } from '../../proto/generated/txn_pb.js';
 import { deserializeTransaction, getSchemaForTypeName, serializeTransaction, type SerializedTransaction } from '../adapter/serialization.js';
 import { decodeFalconPublicKey, selectedWalletHash } from '../adapter/signing-account.js';
 import { deriveFalconAddress, falconVariantFromKey } from '../shared/crypto/falcon-address.js';
+import { encodeBase58Fast } from '../shared/utils/base58.js';
 import { bytesEqual, bytesToHex, hexToBytes } from '../shared/utils/byte-utils.js';
 import { verifyFalconSignature } from '../wallet-creation/falcon.js';
 import { selectMultisigWitnessSlots, singletonPolicyClasses } from '../wallet-registration/class-policy.js';
@@ -81,7 +81,7 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
   function addPolicy({ policy, walletHash }: DraftPolicy) {
     const address = derivePolicyAddress(policy, walletHash);
     if (!keys.some(key => key.walletAddress && bytesEqual(key.walletAddress, address))) throw new Error('Policy does not match a draft authorizer');
-    policies.set(bs58.encode(address), { policy: clone(WalletPolicySchema, policy), walletHash });
+    policies.set(encodeBase58Fast(address), { policy: clone(WalletPolicySchema, policy), walletHash });
   }
   for (const policy of options.policies ?? []) addPolicy(policy);
   if (registration) {
@@ -99,7 +99,7 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
   function assertExpiryPossible(next?: DraftProofTarget) {
     if (!extended) return;
     for (const [index, key] of keys.entries()) {
-      const descriptor = key.walletAddress && policies.get(bs58.encode(key.walletAddress))?.policy;
+      const descriptor = key.walletAddress && policies.get(encodeBase58Fast(key.walletAddress))?.policy;
       if (!descriptor) continue;
       const rules = { classIds: descriptor.members.map(m => m.classId), patterns: descriptor.patterns.map(p => p.thresholds) };
       const singleton = singletonPolicyClasses(rules);
@@ -118,7 +118,7 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
     if (coin ? !Number.isInteger(inputSlot) : inputSlot !== undefined) throw new Error('Invalid Coin input slot');
     const key = keys[inputSlot ?? 0];
     if (!key?.walletAddress) throw new Error('Expected a registered wallet at the selected input slot');
-    const authorizerAddress = bs58.encode(key.walletAddress);
+    const authorizerAddress = encodeBase58Fast(key.walletAddress);
     const descriptor = policies.get(authorizerAddress);
     if (descriptor ? !Number.isInteger(memberSlot) : memberSlot !== undefined) throw new Error('Invalid policy member slot');
     const address = descriptor && memberSlot !== undefined ? descriptor.policy.members[memberSlot]?.walletAddress : key.walletAddress;
@@ -136,7 +136,7 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
       const selected = proofs.filter(proof => proof.inputSlot === (auth ? i : undefined));
       let signature: Uint8Array | undefined;
       if (owner.walletAddress) {
-        const policy = policies.get(bs58.encode(owner.walletAddress))?.policy;
+        const policy = policies.get(encodeBase58Fast(owner.walletAddress))?.policy;
         if (policy) {
           const witnesses = selected.map(p => {
             if (p.memberSlot === undefined) throw new Error('Missing policy member slot');
@@ -166,9 +166,9 @@ export function createSigningDraft<T extends Transaction>(transaction: T, option
       const { authorizerAddress, address } = resolve(target);
       assertExpiryPossible(target);
       const raw = signer.rawPublicKey?.slice() ?? decodeFalconPublicKey(signer.publicKey);
-      const walletHash = signer.walletHash ?? selectedWalletHash(raw, bs58.encode(address));
+      const walletHash = signer.walletHash ?? selectedWalletHash(raw, encodeBase58Fast(address));
       const signature = await singleProof(signer, address, signingBytes(), base.chainId, true);
-      return { authorizerAddress, publicKey: bs58.encode(raw), walletHash, signature: bytesToHex(signature),
+      return { authorizerAddress, publicKey: encodeBase58Fast(raw), walletHash, signature: bytesToHex(signature),
         ...(memberSlot !== undefined && { memberSlot }), ...(inputSlot !== undefined && { inputSlot }) };
     },
     attach({ authorizerAddress: claimedAddress, publicKey, walletHash, signature, memberSlot, inputSlot }) {

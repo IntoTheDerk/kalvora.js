@@ -1,9 +1,8 @@
-import bs58 from 'bs58';
-
 import type { FalconVariant, WalletHash } from '../../proto/generated/txn_pb.js';
 import {
   decodeWalletAddress, deriveFalconAddress, falconVariantFromKey, WALLET_HASH
 } from '../shared/crypto/falcon-address.js';
+import { decodeBase58Fast } from '../shared/utils/base58.js';
 
 /** Identity supplied by a compatible wallet. The app supplies its own trusted chain ID. */
 export interface ExternalSigningAccount {
@@ -13,7 +12,7 @@ export interface ExternalSigningAccount {
 
 export function decodeFalconPublicKey(publicKey: string): Uint8Array {
   if (publicKey.length < 2400 || publicKey.length > 2460) throw new Error('Invalid Falcon-1024 public key length');
-  const raw = bs58.decode(publicKey);
+  const raw = decodeBase58Fast(publicKey);
   falconVariantFromKey(raw);
   return raw;
 }

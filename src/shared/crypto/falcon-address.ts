@@ -1,8 +1,8 @@
 import { blake3 } from '@noble/hashes/blake3.js';
 import { sha3_256, sha3_512, shake256 } from '@noble/hashes/sha3.js';
-import bs58 from 'bs58';
 
 import type { FalconVariant, WalletHash } from '../../../proto/generated/txn_pb.js';
+import { decodeBase58Fast } from '../utils/base58.js';
 
 // Numeric IDs are shared with txn.proto. Keep the wallet-only entry free of protobuf runtime imports.
 export const FALCON_VARIANT = { FALCON_512: 1, FALCON_1024: 2 } as const;
@@ -77,7 +77,7 @@ export function decodeWalletAddress(address: string): Uint8Array {
   if (typeof address !== 'string' || address.length < 32 || address.length > 1538) {
     throw new Error('Invalid wallet address length');
   }
-  const raw = bs58.decode(address);
+  const raw = decodeBase58Fast(address);
   if (!isWalletAddressBytes(raw)) throw new Error('Invalid wallet address width or padding');
   return raw;
 }

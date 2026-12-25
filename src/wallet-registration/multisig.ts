@@ -1,5 +1,4 @@
 import { create } from '@bufbuild/protobuf';
-import bs58 from 'bs58';
 
 import { WalletPolicySchema, WalletRegistrationSchema } from '../../proto/generated/txn_pb.js';
 import { decodeFalconPublicKey } from '../adapter/signing-account.js';
@@ -7,6 +6,7 @@ import { decodeWalletAddress, deriveFalconAddress, WALLET_HASH } from '../shared
 import { buildStandardBaseTXN } from '../shared/tx/base.js';
 import { assertTransactionTimeWindow, multisigTransactionTimes, type MultisigTimeTerms } from '../shared/tx/expiry.js';
 import { parseUint256 } from '../shared/tx/standard.js';
+import { decodeBase58Fast, encodeBase58Fast } from '../shared/utils/base58.js';
 import type { TransactionContext } from '../sign/context.js';
 import { getTransactionSigningBytes, signAndFinalize, singleProof } from '../sign/finalize.js';
 import type { KalvoraSigner } from '../sign/signer.js';
@@ -58,15 +58,15 @@ function walletFromSlots(slots: { address: Uint8Array; classId: number }[], patt
     members: slots.map(({ address, classId }) => ({ classId, walletAddress: address })),
     patterns: patterns.map(thresholds => ({ thresholds }))
   });
-  const address = bs58.encode(derivePolicyAddress(policy, walletHash));
+  const address = encodeBase58Fast(derivePolicyAddress(policy, walletHash));
   // For mixed classes this is just a lower bound for display. Authorize against the actual policy.
   const threshold = Math.min(...patterns.map(pattern => pattern.reduce((sum, t) => sum + t.required, 0)));
-  return { address, memberAddresses: slots.map(s => bs58.encode(s.address)), threshold, policy };
+  return { address, memberAddresses: slots.map(s => encodeBase58Fast(s.address)), threshold, policy };
 }
 
 /** Derive a room member's default receiving address from their complete Base58 Falcon public key. */
 export function getMultisigMemberAddress(publicKey: string): string {
-  return bs58.encode(deriveFalconAddress(decodeFalconPublicKey(publicKey), walletHash));
+  return encodeBase58Fast(deriveFalconAddress(decodeFalconPublicKey(publicKey), walletHash));
 }
 
 export function createMultisigWallet(publicKeys: readonly string[], threshold: RoomPolicy) {
@@ -80,7 +80,7 @@ export function importMultisigWallet(memberAddresses: readonly string[], thresho
   const addresses = memberAddresses.map(address => {
     if (typeof threshold !== 'number') return decodeWalletAddress(address);
     if (typeof address !== 'string' || address.length < 32 || address.length > 44) throw new Error('Invalid multisig member address');
-    const raw = bs58.decode(address);
+    const raw = decodeBase58Fast(address);
     if (raw.length !== 32) throw new Error('Expected a 32-byte multisig member address');
     return raw;
   });
@@ -163,7 +163,7 @@ export async function assembleMultisigRegistration(
     return {
       slot, signer: {
         publicKey: member.publicKey, rawPublicKey: member.rawPublicKey, walletHash,
-        walletAddress: bs58.encode(member.address), sign: async () => signature
+        walletAddress: encodeBase58Fast(member.address), sign: async () => signature
       }
     };
   });
