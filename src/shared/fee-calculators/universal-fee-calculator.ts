@@ -766,10 +766,10 @@ export class UniversalFeeCalculator {
 
 
   /**
-   * Get exchange rate for a given contract ID
+   * Get exchange rate (USD per token) for a given contract ID
    */
-  static async getExchangeRate(contractId: string): Promise<Decimal> {
-    return ExchangeRateService.getExchangeRate(contractId);
+  static async getExchangeRate(contractId: string, options: GRPCConfig = {}): Promise<Decimal> {
+    return ExchangeRateService.getExchangeRate(contractId, options);
   }
 
   /**
