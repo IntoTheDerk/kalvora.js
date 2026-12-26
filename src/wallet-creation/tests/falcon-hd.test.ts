@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { falcon1024padded } from '@noble/post-quantum/falcon.js';
 import { entropyToMnemonic, mnemonicToSeedSync, wordlists } from 'bip39';
 import bs58 from 'bs58';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { buildWalletRegistration, FalconKey as RootFalconKey, getTransactionSigningBytes, signAndFinalize } from '../../../index.js';
 import { FalconKey, FALCON_HD_V1, FALCON_HD_V2, FALCON_VARIANT, verifyFalconSignature, WALLET_HASH } from '../../../wallet.js';
@@ -78,26 +78,42 @@ describe('Falcon HD recovery v2', () => {
     expect(Uint8Array.from(seed)).toEqual(preserved);
   });
 
-  it('keeps key material and address independent of network labels in both default and explicit v2', () => {
-    const account = FalconKey.fromMnemonic(phrase, { scheme: FALCON_HD_V2 });
-    for (const networkName of ['kal_main', 'kal_proto'] as const) {
+  describe('network labels', () => {
+    let account: FalconKey;
+    beforeAll(() => {
+      account = FalconKey.fromMnemonic(phrase, { scheme: FALCON_HD_V2 });
+    });
+
+    it.each(['kal_main', 'kal_proto'] as const)('ignores %s in both default and explicit v2', networkName => {
       for (const options of [{ networkName }, { networkName, scheme: FALCON_HD_V2 }] as const) {
         const other = FalconKey.fromMnemonic(phrase, options);
         expect(other.publicKey).toBe(account.publicKey);
         expect(other.exportBackup().secretKey === account.exportBackup().secretKey).toBe(true);
         expect(other.walletAddress).toBe(account.walletAddress);
       }
-    }
-    const v1Account = FalconKey.fromMnemonic(phrase, { scheme: FALCON_HD_V1, networkName: 'kal_proto' });
-    expect(account.walletAddress).not.toBe(v1Account.walletAddress);
+    });
+
+    it('keeps the v2 address distinct from the v1 address', () => {
+      const v1Account = FalconKey.fromMnemonic(phrase, { scheme: FALCON_HD_V1, networkName: 'kal_proto' });
+      expect(account.walletAddress).not.toBe(v1Account.walletAddress);
+    });
   });
 
-  it('normalizes passphrase Unicode while retaining significant spaces', () => {
+  describe('passphrase normalization', () => {
     const composed = 'café';
-    const expected = FalconKey.fromSeed(mnemonicToSeedSync(phrase, composed), protonet);
-    expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: composed.normalize('NFD') }).publicKey).toBe(expected.publicKey);
-    expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: composed }).publicKey).toBe(expected.publicKey);
-    expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: `${composed} ` }).publicKey).not.toBe(expected.publicKey);
+    let expected: FalconKey;
+    beforeAll(() => {
+      expected = FalconKey.fromSeed(mnemonicToSeedSync(phrase, composed), protonet);
+    });
+
+    it('normalizes composed and decomposed Unicode', () => {
+      expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: composed.normalize('NFD') }).publicKey).toBe(expected.publicKey);
+      expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: composed }).publicKey).toBe(expected.publicKey);
+    });
+
+    it('retains significant spaces', () => {
+      expect(FalconKey.fromMnemonic(phrase, { ...protonet, passphrase: `${composed} ` }).publicKey).not.toBe(expected.publicKey);
+    });
   });
 
   it('rejects malformed seed lengths, phrases and selectors', () => {

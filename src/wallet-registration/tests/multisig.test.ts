@@ -37,7 +37,8 @@ describe('multisig room wallet', () => {
     expect(() => createMultisigWallet(['A_1', keys[1]!], 2)).toThrow();
     expect(() => createMultisigWallet([bs58.encode(bad), keys[1]!], 1)).toThrow('coefficient');
     expect(() => createMultisigWallet([keys[1]!, keys[1]!], 2)).toThrow('Duplicate');
-    for (const n of [0, -1, 1.5, 3, NaN]) expect(() => createMultisigWallet([keys[1]!, FalconWallet.generate({ networkName: 'kal_proto', genesisHash: 'ab'.repeat(32) }).publicKey], n)).toThrow('threshold');
+    const member = FalconWallet.generate({ networkName: 'kal_proto', genesisHash: 'ab'.repeat(32) }).publicKey;
+    for (const n of [0, -1, 1.5, 3, NaN]) expect(() => createMultisigWallet([keys[1]!, member], n)).toThrow('threshold');
     expect(() => createMultisigWallet([keys[1]!], 1)).toThrow('members');
     expect(() => createMultisigWallet(Array(65).fill(keys[1]), 1)).toThrow('members');
   });
