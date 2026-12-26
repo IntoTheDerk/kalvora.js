@@ -59,7 +59,10 @@ section('File Existence');
 const requiredFiles = ['index.js', 'index.mjs', 'index.cjs', 'index.d.ts', 'native.js', 'native.d.ts'];
 for (const file of requiredFiles) {
   const filePath = join(distDir, file);
-  if (existsSync(filePath) && statSync(filePath).size > 0) {
+  const stats = existsSync(filePath) ? statSync(filePath) : undefined;
+  if (stats && !stats.isFile()) {
+    fail(`${file} is not a regular file`);
+  } else if (stats && stats.size > 0) {
     pass(`${file} exists and is non-empty`);
   } else {
     fail(`${file} missing or empty`);
