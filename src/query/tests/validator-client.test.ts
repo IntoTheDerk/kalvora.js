@@ -51,10 +51,11 @@ function ascii(text: string): Uint8Array {
 
 /** Split `PublicKey.single` (`"<prefix>_" + raw key`) into prefix and raw key bytes. */
 function splitKey(single: Uint8Array): { prefix: string; raw: Uint8Array } {
-  const underscore = single.lastIndexOf(0x5f, 3); // prefix is "A_" / "B_" / "r_A_"
+  // The raw bytes can contain underscores. Only the r_ form has a four-byte prefix.
+  const prefixLength = String.fromCharCode(...single.subarray(0, 2)) === 'r_' ? 4 : 2;
   return {
-    prefix: String.fromCharCode(...single.subarray(0, underscore + 1)),
-    raw: single.subarray(underscore + 1)
+    prefix: String.fromCharCode(...single.subarray(0, prefixLength)),
+    raw: single.subarray(prefixLength)
   };
 }
 
@@ -73,6 +74,13 @@ function verifySigned(
 }
 
 describe('ValidatorQueryClient', () => {
+  it('keeps underscore bytes in the raw key when reading signed requests', () => {
+    const raw = Uint8Array.of(0x09, 0x5f, 0x5f);
+    for (const prefix of ['A_', 'B_', 'r_A_']) {
+      expect(splitKey(Uint8Array.of(...ascii(prefix), ...raw))).toEqual({ prefix, raw });
+    }
+  });
+
   it('createValidatorQueryClient returns an instance', () => {
     expect(createValidatorQueryClient({ transport: createRouterTransport(() => undefined) })).toBeInstanceOf(ValidatorQueryClient);
   });

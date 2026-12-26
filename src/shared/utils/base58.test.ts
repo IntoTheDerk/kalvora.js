@@ -134,23 +134,29 @@ describe('base58 fast parity against bs58', () => {
     }
   });
 
-  it('matches across 1,126B BLAKE3_9001 addresses, 1,793B Falcon-1024 keys, and 2,305B secret keys', () => {
+  describe('large Base58 payloads', () => {
+    // Generate the original byte stream in order, independently of test execution order.
     const rng = createRng(0xcafebabe);
-    for (let i = 0; i < 100; i++) {
+    const addresses = Array.from({ length: 100 }, (_, i) => {
       const addr = randomBytes(rng, 1126);
       addr[1125] = (addr[1125] ?? 0) & 0x80;
       if (i % 5 === 0) addr[0] = 0;
-      expectRoundTripParity(addr);
-    }
-    for (let i = 0; i < 100; i++) {
+      return addr;
+    });
+    const publicKeys = Array.from({ length: 100 }, () => {
       const pub = randomBytes(rng, 1793);
       pub[0] = 0x0a;
-      expectRoundTripParity(pub);
-    }
-    for (let i = 0; i < 50; i++) {
-      const sec = randomBytes(rng, 2305);
-      expectRoundTripParity(sec);
-    }
+      return pub;
+    });
+    const secretKeys = Array.from({ length: 50 }, () => randomBytes(rng, 2305));
+
+    it.each([
+      { kind: '1,126B BLAKE3_9001 addresses', inputs: addresses },
+      { kind: '1,793B Falcon-1024 keys', inputs: publicKeys },
+      { kind: '2,305B secret keys', inputs: secretKeys }
+    ])('matches across $kind', ({ inputs }) => {
+      for (const bytes of inputs) expectRoundTripParity(bytes);
+    });
   });
 
   it('matches on every ASCII code point 0..127 and invalid alphabet/whitespace/Unicode/surrogate inputs', () => {
