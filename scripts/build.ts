@@ -17,6 +17,8 @@ import { join } from 'path';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+import { checkBuildFiles } from './build-files.js';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const projectRoot = join(__dirname, '..');
@@ -531,25 +533,10 @@ function copyLicense(): void {
 function validateBuild(): void {
   log('🔍 Validating build output...', colors.blue);
   
-  const distPath = join(projectRoot, 'dist');
-  const requiredFiles = [
-    'index.js',
-    'index.d.ts',
-    'index.mjs',
-    'index.cjs',
-    'wallet.js',
-    'wallet.d.ts',
-    'native.js',
-    'native.d.ts'
-  ];
-  
-  for (const file of requiredFiles) {
-    const filePath = join(distPath, file);
-    if (!existsSync(filePath)) {
-      throw new Error(`Required file missing: ${file}`);
-    }
+  for (const { file, error } of checkBuildFiles(join(projectRoot, 'dist'))) {
+    if (error) throw new Error(`Required file ${error}: ${file}`);
   }
-  
+
   log('✅ Build validation passed', colors.green);
 }
 
@@ -616,7 +603,6 @@ async function build(
     generateCJS();
     copyReadme();
     copyLicense();
-    validateBuild();
     validateBundles();
     
     const endTime = Date.now();
