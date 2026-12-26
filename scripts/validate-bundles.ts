@@ -9,7 +9,7 @@
  * Run after build: npm run build:validate-bundles
  */
 
-import { existsSync, readFileSync, statSync } from 'fs';
+import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import { join, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -17,6 +17,7 @@ import { runInNewContext } from 'vm';
 
 import { build as buildWithEsbuild } from 'esbuild';
 
+import { checkBuildFiles } from './build-files.js';
 import { validateNativePackage } from './validate-native-package.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,22 +57,20 @@ function section(title: string): void {
 
 section('File Existence');
 
-const requiredFiles = ['index.js', 'index.mjs', 'index.cjs', 'index.d.ts', 'native.js', 'native.d.ts'];
-for (const file of requiredFiles) {
-  const filePath = join(distDir, file);
-  if (existsSync(filePath) && statSync(filePath).size > 0) {
-    pass(`${file} exists and is non-empty`);
-  } else {
-    fail(`${file} missing or empty`);
-  }
+for (const { file, error } of checkBuildFiles(distDir)) {
+  if (error) fail(`${file} is ${error}`);
+  else pass(`${file} exists and is non-empty`);
 }
+
+// Report all invalid paths before any consumer tries to load them.
+if (failed) process.exit(1);
 
 // ─── CJS Bundle Format ──────────────────────────────────────────────
 
 section('CJS Bundle Format');
 
 const cjsPath = join(distDir, 'index.cjs');
-if (existsSync(cjsPath)) {
+{
   const cjsContent = readFileSync(cjsPath, 'utf8');
 
   // Should NOT contain ESM export syntax
