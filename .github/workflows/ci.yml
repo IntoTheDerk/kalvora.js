@@ -88,7 +88,9 @@ jobs:
         env:
           KALVORA_SKIP_PREPARE: '1'
       - run: npm ci --prefix proto --no-audit --no-fund && npm run build:proto
-      - run: npx vitest run --no-typecheck
+      - name: Run two Vitest shards on this runner
+        # Each shard keeps its own single fork. Disable the shared results cache.
+        run: printf '%s\n' --shard=1/2 --shard=2/2 | xargs -n 1 -P 2 npx vitest run --no-typecheck --no-cache
 
   attribution:
     name: no AI attribution
