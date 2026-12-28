@@ -1,85 +1,82 @@
-/**
- * Validator Nonce Service Tests
- * 
- * This provides tests for the validator nonce service using Vitest.
- */
+import { create } from '@bufbuild/protobuf';
+import Decimal from 'decimal.js';
+import { describe, expect, it, vi } from 'vitest';
 
-import { describe, it, expect, vi } from 'vitest';
-
-import { TEST_WALLET_ADDRESSES } from '../../../../test-utils/keys.test.js';
+import { NonceResponseSchema } from '../../../../../proto/generated/kal_api_pb.js';
+import type { ValidatorAPIClient } from '../../../../grpc/api/validator-api-client.js';
 import { getNonce, getNonces } from '../service.js';
 
-// Mock factory for dependency injection
-const createMockClient = (config: any = {}) => {
-  return {
-    getNonce: vi.fn((address) => {
-      // Check if address is empty and simulate error
-      if (!address || address.length === 0) {
-        return Promise.reject(new Error('Invalid address'));
-      }
-      
-      // Check for invalid address format
-      if (address === 'invalid-address') {
-        return Promise.reject(new Error('Invalid address format'));
-      }
-      
-      // Simulate network error for specific address (charlie) when no specific config
-      if (address === TEST_WALLET_ADDRESSES.charlie && !config.host && !config.port) {
-        return Promise.reject(new Error('Network error'));
-      }
-      
-      // Simulate successful gRPC call with NonceResponse proto object
-      const response = { nonce: 100n } as any;
-      return Promise.resolve(response);
-    })
-  };
-};
+function mockClient() {
+  const lookup = vi.fn<ValidatorAPIClient['getNonce']>();
+  const createClient = vi.fn((): ValidatorAPIClient => ({
+    getNonce: lookup,
+    getTokenFeeInfo: vi.fn(),
+    getBalance: vi.fn(),
+    getBaseFee: vi.fn(),
+    getSigningWallet: vi.fn(),
+    proposalDetail: vi.fn()
+  }));
+  return { createClient, lookup };
+}
 
 describe('Validator Nonce Service', () => {
-  describe('Basic Functionality', () => {
-    it('should retrieve nonce for valid address', async () => {
-      const address = TEST_WALLET_ADDRESSES.alice;
-      
-      // Pass mock factory
-      const nonce = await getNonce(address, {}, createMockClient as any);
-      
-      // Verify nonce is returned
-      expect(nonce).toBeDefined();
-      expect(nonce).not.toBeNull();
-      
-      // Verify nonce is a Decimal
-      expect(typeof nonce).toBe('object');
-      expect(nonce.constructor).toBeDefined();
-      expect(nonce.constructor.name).toBe('Decimal');
-      
-      // Verify nonce is positive
-      expect(nonce.lt(0)).toBe(false);
-    });
+  it('returns the next nonce as a Decimal', async () => {
+    const { createClient, lookup } = mockClient();
+    lookup.mockResolvedValue(create(NonceResponseSchema, { nonce: 100n }));
+
+    const result = await getNonce('test-address', {}, createClient);
+    expect(lookup).toHaveBeenCalledWith('test-address');
+    expect(Decimal.isDecimal(result)).toBe(true);
+    expect(result.toString()).toBe('101');
   });
 
-  describe('Input Validation', () => {
-    it('should throw error for null address', async () => {
-      await expect(getNonce(null as any, {}, createMockClient as any)).rejects.toThrow();
-    });
-    
-    it('should throw error for undefined address', async () => {
-      await expect(getNonce(undefined as any, {}, createMockClient as any)).rejects.toThrow();
-    });
-    
-    it('should throw error for empty address', async () => {
-      await expect(getNonce('', {}, createMockClient as any)).rejects.toThrow();
-    });
-    
-    it('should throw error for invalid address format', async () => {
-      await expect(getNonce('invalid-address', {}, createMockClient as any)).rejects.toThrow();
-    });
-    
-    it('should throw error for empty array', async () => {
-      await expect(getNonces([])).rejects.toThrow();
-    });
-    
-    it('should throw error for non-array input', async () => {
-      await expect(getNonces('not-an-array' as any)).rejects.toThrow();
-    });
+  it('forwards the configured endpoint and uses one when the nonce is zero', async () => {
+    const { createClient, lookup } = mockClient();
+    lookup.mockResolvedValue(create(NonceResponseSchema));
+    const options = { host: 'validator.invalid', port: 9999 };
+
+    const result = await getNonce('test-address', options, createClient);
+    expect(createClient).toHaveBeenCalledWith(options);
+    expect(Decimal.isDecimal(result)).toBe(true);
+    expect(result.toString()).toBe('1');
+  });
+
+  it.each([null, undefined, ''])('rejects %j before creating a client', async address => {
+    const { createClient } = mockClient();
+    await expect(getNonce(address as string, {}, createClient)).rejects.toThrow(
+      'Address must be a non-empty string'
+    );
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('reports an invalid address rejected by the client', async () => {
+    const { createClient, lookup } = mockClient();
+    lookup.mockRejectedValue(new Error('Invalid address format'));
+    await expect(getNonce('invalid-address', {}, createClient)).rejects.toThrow(
+      /^Failed to get nonce from validator: Invalid address format$/
+    );
+  });
+
+  it('rejects an empty address list', async () => {
+    await expect(getNonces([])).rejects.toThrow('Addresses must be a non-empty array');
+  });
+
+  it('rejects a non-array input', async () => {
+    // @ts-expect-error Exercise the public JavaScript boundary.
+    await expect(getNonces('not-an-array')).rejects.toThrow('Addresses must be a non-empty array');
+  });
+
+  it.each([
+    { message: 'Network error', options: {} },
+    { message: 'Request timeout', options: { timeout: 1 } }
+  ])('includes the client error message for $message', async ({ message, options }) => {
+    const { createClient, lookup } = mockClient();
+    lookup.mockRejectedValue(new Error(message));
+
+    await expect(getNonce('test-address', options, createClient)).rejects.toThrow(
+      new Error(`Failed to get nonce from validator: ${message}`)
+    );
+    expect(createClient).toHaveBeenCalledWith(options);
+    expect(lookup).toHaveBeenCalledWith('test-address');
   });
 });
