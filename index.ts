@@ -289,6 +289,7 @@ export {
   type GovernanceProposalInput,
   type ProposalConstructionContext,
   type ProposalGovernanceType,
+  type ProposerItemInput,
   type TextGovernanceProposalInput
 } from './src/proposal/index.js';
 

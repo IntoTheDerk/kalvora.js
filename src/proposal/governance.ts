@@ -14,6 +14,7 @@ import {
   GovernanceOptionTXNSSchema,
   GovernanceProposalSchema,
   ProposalType,
+  ProposerItemSchema,
   type GovernanceProposal,
   type GovernanceTXN,
   type PreGovernance
@@ -49,6 +50,11 @@ export interface GovernanceFeeContext {
   allowProposalCouncils?: boolean;
 }
 
+export interface ProposerItemInput {
+  contractId: string;
+  itemId: string;
+}
+
 export interface GovernanceProposalInput {
   contractId: string;
   title: string;
@@ -65,10 +71,37 @@ export interface GovernanceProposalInput {
   additionalPreGovernance?: Omit<PreGovernance, '$typeName'>[];
   additionalPostGovernance?: Omit<PreGovernance, '$typeName'>[];
   /**
+   * Voting item conferring the right to propose (field 15). Required for
+   * NFT/SBT proposal instruments on Package-1 (dc8) nodes. The item must have
+   * `voting_weight > 0`, be active at block time, and not be scoped to another
+   * contract. Setting this checks only that item with no balance fallback;
+   * omitting it preserves `v51-proto` wire compatibility.
+   */
+  proposerItem?: ProposerItemInput;
+  /**
    * Contract governance snapshot. Required when `feeAmountParts` is omitted,
    * because the fee has to cover every stage including pre-governance.
    */
   governance?: GovernanceFeeContext;
+}
+
+const MAX_UINT256 = (1n << 256n) - 1n;
+const CANONICAL_DECIMAL_RE = /^(0|[1-9][0-9]*)$/u;
+
+function validateProposerItem(item: ProposerItemInput): { contractId: string; itemId: string } {
+  if (!item || typeof item !== 'object') {
+    throw new Error('proposerItem must be an object with contractId and itemId');
+  }
+  const contractId = requireContractId(item.contractId, 'proposerItem.contractId');
+  if (
+    typeof item.itemId !== 'string' ||
+    item.itemId.length > 78 ||
+    !CANONICAL_DECIMAL_RE.test(item.itemId) ||
+    BigInt(item.itemId) > MAX_UINT256
+  ) {
+    throw new Error('proposerItem.itemId must be a canonical decimal uint256');
+  }
+  return { contractId, itemId: item.itemId };
 }
 
 function assertProposalWindow(input: GovernanceProposalInput, expectedAcceptance: TransactionTimestamp): void {
@@ -164,6 +197,15 @@ export async function buildGovernanceProposalTXN(
   validateGovernanceActionBranch(input.governanceTxn ?? [], authority, options.grpcConfig?.transactionContext);
   for (const option of input.governanceOptionTxns ?? []) validateGovernanceActionBranch(option.governanceTxn, authority, options.grpcConfig?.transactionContext);
   const councilCount = councilStepCount(input);
+  const proposerItem = input.proposerItem !== undefined
+    ? (() => {
+      const validated = validateProposerItem(input.proposerItem);
+      return create(ProposerItemSchema, {
+        contractId: validated.contractId,
+        itemId: validated.itemId
+      });
+    })()
+    : undefined;
   if (options.feeAmountParts === undefined && !input.governance) {
     throw new Error('governance snapshot is required to size the proposal fee for every stage');
   }
@@ -191,6 +233,7 @@ export async function buildGovernanceProposalTXN(
       ...(input.granular ? { granular: input.granular } : {}),
       ...(input.additionalPreGovernance ? { additionalPreGovernance: { stages: input.additionalPreGovernance } } : {}),
       ...(input.additionalPostGovernance ? { additionalPostGovernance: { stages: input.additionalPostGovernance } } : {}),
+      ...(proposerItem !== undefined ? { proposerItem } : {}),
       options: input.options ?? [],
       governanceTxn: input.governanceTxn ?? [],
       governanceOptionTxns: (input.governanceOptionTxns ?? []).map(entry => create(GovernanceOptionTXNSSchema, {

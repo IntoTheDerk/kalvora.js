@@ -14,7 +14,8 @@ export {
   buildGovernanceProposalTXN,
   buildGovernanceProposal,
   type GovernanceFeeContext,
-  type GovernanceProposalInput
+  type GovernanceProposalInput,
+  type ProposerItemInput
 } from './governance.js';
 export {
   applyProposalStageFee,

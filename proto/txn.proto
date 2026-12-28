@@ -625,6 +625,10 @@ message GranularGovernance{
     repeated bytes voter_wallets = 3;   //Exact canonical wallet identities, including wider formats
     optional string voting_instrument = 4; //Absent means one vote per wallet
 }
+message ProposerItem{
+    string contract_id = 1;
+    string item_id = 2;
+}
 message GovernanceProposal{
     BaseTXN base = 1;
     string contract_id = 2;
@@ -640,6 +644,8 @@ message GovernanceProposal{
     GranularGovernance granular = 12;
     optional CouncilStages additional_pre_governance = 13;
     optional CouncilStages additional_post_governance = 14;
+    // The voting item that gives the right to propose. Without it only balances count.
+    optional ProposerItem proposer_item = 15;
 }
 message GovernanceOptionTXNS{
     repeated GovernanceTXN governance_txn = 1;
